@@ -26,7 +26,7 @@ This file is the source of truth for production/canonical pages during the 0.1 r
 | Notifications (service) | `/core/notifications/notifications.js` → Edge Function `gs-notify` | `GenieSphere.notifications.list/unreadCount/markRead/markAllRead/prefs/savePrefs/sendTestDigest`; tables `household_notifications` (read + `read_at` only), `notification_prefs` (0010). `gs-notify` also runs from pg_cron every 5 min: assigned-to-you emails, Sunday 5 PM summary |
 | Genie (service) | `/core/genie/genie.js` | `GenieSphere.genie.briefing/ask/apply/ACTIONS/memberName`; `apply` uses `GS.tasks` and `GS.grocery` with the signed-in person's permissions |
 | Tasks (service) | `/core/tasks/tasks.js` | `GenieSphere.tasks.listOpen/listDone/add/complete/reopen/assign/remove/bucket` on `household_tasks` (`source_module`, `source_ref`, 0009) |
-| Home interface (module API) | `/modules/home/home-api.js` | `GenieSphere.home.catalogFor/listAssets/addAsset/removeAsset/list/add/update/markDone/remove/status`; tables `household_assets`, `home_maintenance_items` (0009, 0011) |
+| Home interface (module API) | `/modules/home/home-api.js` | `GenieSphere.home.catalogFor/listAssets/addAsset/removeAsset/list/add/update/markDone/remove/status/listCosts/setCost`; tables `household_assets`, `home_maintenance_items`, `home_renewal_costs` (0009, 0011, 0013) |
 | Account (service) | `/core/auth/account.js` → Edge Function `gs-password-reset` | `GenieSphere.account.requestPasswordReset/setNewPassword` |
 | Email (Edge Function module) | `supabase/functions/_shared/email.ts` | invitation, reset, assigned-to-you and weekly-summary templates; Resend (`RESEND_API_KEY`, `FROM_EMAIL`), Bluehost SMTP as fallback |
 | Invitations (service) | `/core/household/invites.js` → Edge Function `gs-household-invite` | `GenieSphere.invites.create/revoke/preview/accept`; tables `household_invites`, `household_members.display_name/email` (0008) |
@@ -37,11 +37,11 @@ This file is the source of truth for production/canonical pages during the 0.1 r
 |---|---|---|
 | Nutrition | `/modules/nutrition/index.html` | 0.1: household preferences (`household_nutrition_prefs`), 7-day plan via `gs-ai-gateway` saved per household and week (`household_meal_plans`); This week / Next week switch, opening on next week from Friday, allergen flags, adds groceries through `modules/grocery/grocery-api.js`; "Snap a meal" photo calorie estimate (ADR-025); app shell |
 | Grocery | `/modules/grocery/index.html` | slice 1: shared household list (`shopping_lists` / `shopping_items`); app shell |
-| Home | `/modules/home/index.html` | 0.1: homes the family lives in and its vehicles (`household_assets`, 0011), vehicles personal or business with an optional owner; filter by use; per asset a checklist (homes: 12 common jobs; vehicles: service and renewals: registration, insurance, emissions by expiry month), schedule with Done today / Renewed, frequency, remove, add your own; due items become household tasks named "Item · Asset" a week ahead (renewals 30–45 days) (0009, 0011, ADR-018, ADR-020, ADR-021); app shell |
+| Home | `/modules/home/index.html` | 0.1: homes the family lives in and its vehicles (`household_assets`, 0011), vehicles personal or business with an optional owner; filter by use; per asset a checklist (homes: 12 common jobs plus home insurance renewal; vehicles: service and renewals: registration, insurance, emissions by expiry month); renewals carry an optional premium/fee and provider with yearly totals per asset and household, owners/adults only (0013, ADR-027), schedule with Done today / Renewed, frequency, remove, add your own; due items become household tasks named "Item · Asset" a week ahead (renewals 30–45 days) (0009, 0011, ADR-018, ADR-020, ADR-021); app shell |
 
 ## Cache busting
 
-Canonical pages load `app.css` and every local script (`/core`, `/modules`, `/shared/js`, `/shared/components`) with one `?v=YYYYMMDDx` tag (currently `20261112a`). Change it on all pages whenever a CSS or JS file changes: browsers that cached a file before `.htaccess` sent `no-cache` keep using the old copy otherwise (seen live: `GS.household.members is not a function`).
+Canonical pages load `app.css` and every local script (`/core`, `/modules`, `/shared/js`, `/shared/components`) with one `?v=YYYYMMDDx` tag (currently `20261118a`). Change it on all pages whenever a CSS or JS file changes: browsers that cached a file before `.htaccess` sent `no-cache` keep using the old copy otherwise (seen live: `GS.household.members is not a function`).
 
 ## Legacy migration rule
 

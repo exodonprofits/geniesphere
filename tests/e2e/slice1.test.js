@@ -392,6 +392,27 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   assert.ok(homeTasks.some(t => t === "Registration / plate sticker · F-150"), "registration expiring this month gets a task: " + homeTasks.join(", "));
   step('Home: a house and a business vehicle, renewal by expiry month, tasks name the asset, filter by use');
 
+  // Premiums on renewals (ADR-027): per period, yearly per asset and household.
+  const insRow = '.gs-asset:has-text("F-150") li.gs-upkeep:has-text("Insurance renewal")';
+  await page.click('.gs-asset:has-text("F-150") .gs-asset-foot button:has-text("Show all")');
+  await page.click(insRow + ' .gs-cost-line button');
+  await page.fill(insRow + ' .gs-cost-form input[inputmode=decimal]', 'abc');
+  await page.click(insRow + ' .gs-cost-form button[type=submit]');
+  await page.waitForFunction(() => /Enter the amount in dollars/.test(document.querySelector('#status').textContent));
+  await page.fill(insRow + ' .gs-cost-form input[inputmode=decimal]', '$640');
+  await page.fill(insRow + ' .gs-cost-form input[type=text]:not([inputmode])', 'State Farm');
+  await page.click(insRow + ' .gs-cost-form button[type=submit]');
+  await page.waitForFunction(() => /Insurance renewal: cost saved/.test(document.querySelector('#status').textContent));
+  assert.strictEqual(await page.textContent(insRow + ' .gs-cost-amount'), '$640 every 6 months · State Farm');
+  assert.strictEqual(await page.textContent('.gs-asset:has-text("F-150") .gs-asset-cost'), '$1,280/yr in renewals');
+  assert.ok(/about \$1,280 a year across 1 policy/.test(await page.textContent('#cost-total')), 'household renewal total');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().home_renewal_costs[0].amount_cents), 64000);
+  await page.click('#filter button:has-text("All")');
+  const mainShowAll = await page.$('.gs-asset:has-text("Main house") .gs-asset-foot button:has-text("Show all")');
+  if (mainShowAll) await mainShowAll.click();
+  assert.ok(await page.$('.gs-asset:has-text("Main house") li.gs-upkeep:has-text("Home insurance renewal") .gs-cost-line'), 'homes get an insurance renewal');
+  step('Home: premiums on renewals, yearly totals per vehicle and household');
+
   await page.goto(BASE + '/core/tasks/index.html');
   await page.waitForSelector('#open .gs-task');
   assert.ok(await page.$('#open .gs-task .gs-task-source'), 'home task shows its source pill');
@@ -455,6 +476,8 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   assert.strictEqual(await page.$$eval('.gs-asset-tools .gs-link-btn', els => els.length), 0, 'assistant: no remove/add upkeep');
   assert.strictEqual(await page.$$eval('.gs-upkeep-actions select, .gs-upkeep-actions .gs-icon-btn', els => els.length), 0, 'assistant: no schedule changes');
   assert.ok(await page.$$eval('.gs-upkeep-actions .gs-btn', els => els.length) > 0, 'assistant: can mark done');
+  assert.strictEqual(await page.$$eval('.gs-cost-line, .gs-asset-cost', els => els.length), 0, 'assistant: no premiums');
+  assert.strictEqual(await page.isVisible('#cost-total'), false, 'assistant: no renewal total');
   await page.goto(BASE + '/modules/nutrition/index.html');
   await page.waitForSelector('#snap:not([hidden])');
   await page.waitForTimeout(300);

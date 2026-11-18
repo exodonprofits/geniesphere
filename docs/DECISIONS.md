@@ -170,3 +170,9 @@
 
 **Reason:** The target households delegate to staff. A house manager needs to run the day (tasks, shopping, upkeep) without being able to remove a home, rewrite schedules or change who has access. Enforcing it in RLS means a page bug can't widen access. It is also the base for per-person access to connected businesses later.
 
+
+## ADR-027 — Premiums and fees on renewals (Home)
+
+**Decision:** A renewal item on Home (vehicle registration, insurance and emissions; new: home insurance) can have a cost: the amount per renewal period and an optional provider name. These are stored in their own table, `home_renewal_costs` (migration 0013), one row per item, and RLS lets only owners and adults (`is_household_adult`) read or write them. Assistants still see the renewal and its expiry date, but never the amount. The Home page shows each cost on its row ("$640 every 6 months · State Farm"), a yearly total per home or vehicle, and a household total ("Renewals: about $X a year"). After **Renewed**, the page asks whether the price is unchanged. Not stored: policy, account or VIN numbers, logins, or payment details. Amounts are not sent to AI (`gs-ai-gateway` reads items, not this table). No bank linking or bill pay.
+
+**Reason:** Owners of several homes and vehicles want to know what they cost to keep, and when each renews, without a finance app (see the Monarch comparison). A separate table is the only way RLS can hide amounts from house staff while they keep working on the same item. Costs stay manual and coarse on purpose.

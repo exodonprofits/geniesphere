@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Home upkeep · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261112a" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261118a" />
 </head>
 <body data-gs-shell="home">
   <main class="gs-shell">
@@ -14,6 +14,7 @@
         <p class="gs-eyebrow"><span data-gs-icon="wrench"></span>Home Genie</p>
         <h1 class="gs-title">Homes &amp; <em>vehicles</em></h1>
         <p id="household-label" class="gs-subtitle">Loading…</p>
+        <p id="cost-total" class="gs-cost-total" hidden></p>
         <div id="filter" class="gs-seg" role="group" aria-label="Show" hidden></div>
       </div>
     </header>
@@ -76,17 +77,17 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261112a"></script>
-  <script src="/shared/js/gs-client.js?v=20261112a"></script>
-  <script src="/shared/js/gs-auth.js?v=20261112a"></script>
-  <script src="/shared/components/gs-shell.js?v=20261112a"></script>
-  <script src="/core/household/household.js?v=20261112a"></script>
-  <script src="/modules/home/home-api.js?v=20261112a"></script>
+  <script src="/shared/js/app-config.js?v=20261118a"></script>
+  <script src="/shared/js/gs-client.js?v=20261118a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261118a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261118a"></script>
+  <script src="/core/household/household.js?v=20261118a"></script>
+  <script src="/modules/home/home-api.js?v=20261118a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
       var H = GS.home;
-      var state = { ctx: null, canEdit: false, assets: [], items: [], filter: 'all', open: {}, setupFor: null, kind: 'place', adding: {} };
+      var state = { ctx: null, canEdit: false, assets: [], items: [], filter: 'all', open: {}, setupFor: null, kind: 'place', adding: {}, costs: {}, editingCost: null };
       var PLACEHOLDERS = {
         place: ['e.g. Main house, Lake house', 'e.g. South Elgin'],
         vehicle: ['e.g. F-150', 'e.g. 2022 Ford F-150']
@@ -146,6 +147,11 @@
         main.appendChild(el('p', 'gs-task-title', item.title));
         main.appendChild(el('p', 'gs-task-meta', (item.is_renewal ? 'Renews ' + H.frequencyLabel(item.every_days).toLowerCase() : H.frequencyLabel(item.every_days)) +
           (item.last_done ? ' · last done ' + shortDate(item.last_done) : '')));
+        // Premiums and fees: owners and adults only (ADR-027).
+        if (item.is_renewal && state.canEdit) {
+          main.appendChild(costLine(item));
+          if (state.editingCost === item.id) { li.classList.add('gs-upkeep-editing'); main.appendChild(costForm(item)); }
+        }
         li.appendChild(main);
         li.appendChild(el('span', 'gs-pill ' + st.tone, st.label));
 
@@ -157,7 +163,9 @@
           var next = H.nextAfterDone(item);
           try {
             await H.markDone(item);
-            show(item.title + (item.is_renewal ? ': renewed. Next expiry ' : ': done. Next one ') + shortDate(next) + '.');
+            var cost = state.costs[item.id];
+            show(item.title + (item.is_renewal ? ': renewed. Next expiry ' : ': done. Next one ') + shortDate(next) + '.' +
+              (cost && cost.amount_cents != null ? ' Still ' + H.money(cost.amount_cents) + '? Edit it if the price changed.' : ''));
             await load();
           } catch (err) { show(err.message, true); done.disabled = false; }
         });
@@ -188,6 +196,75 @@
         actions.appendChild(remove);
         li.appendChild(actions);
         return li;
+      }
+
+      function costLine(item) {
+        var cost = state.costs[item.id];
+        var line = el('p', 'gs-cost-line');
+        if (cost) {
+          var text = [cost.amount_cents != null ? H.money(cost.amount_cents) + ' ' + H.periodLabel(item) : null, cost.provider].filter(Boolean).join(' · ');
+          line.appendChild(el('span', 'gs-cost-amount', text));
+        }
+        var edit = el('button', 'gs-link-btn', cost ? 'Edit' : '+ Add premium or fee');
+        edit.type = 'button';
+        edit.setAttribute('aria-label', (cost ? 'Edit cost: ' : 'Add cost: ') + item.title);
+        edit.addEventListener('click', function () { state.editingCost = state.editingCost === item.id ? null : item.id; renderAssets(); });
+        line.appendChild(edit);
+        return line;
+      }
+
+      function costForm(item) {
+        var cost = state.costs[item.id] || {};
+        var form = el('form', 'gs-cost-form');
+        form.noValidate = true;
+        var la = el('label', 'gs-label', 'Amount ' + H.periodLabel(item));
+        var amount = el('input', 'gs-input');
+        amount.type = 'text'; amount.inputMode = 'decimal'; amount.autocomplete = 'off'; amount.maxLength = 14;
+        amount.placeholder = 'e.g. 1,240';
+        if (cost.amount_cents != null) amount.value = (cost.amount_cents / 100).toFixed(cost.amount_cents % 100 ? 2 : 0);
+        la.appendChild(amount);
+        var lp = el('label', 'gs-label', 'Provider');
+        lp.appendChild(el('span', 'gs-label-hint', ' (optional)'));
+        var provider = el('input', 'gs-input');
+        provider.type = 'text'; provider.maxLength = 60; provider.autocomplete = 'off';
+        provider.placeholder = item.template_key === 'registration' || item.template_key === 'emissions' ? 'e.g. Illinois SOS' : 'e.g. State Farm';
+        provider.value = cost.provider || '';
+        lp.appendChild(provider);
+        var btns = el('div', 'gs-cost-btns');
+        var save = el('button', 'gs-btn gs-btn-primary gs-btn-sm', 'Save');
+        save.type = 'submit';
+        var cancel = el('button', 'gs-link-btn gs-link-quiet', 'Cancel');
+        cancel.type = 'button';
+        cancel.addEventListener('click', function () { state.editingCost = null; renderAssets(); });
+        btns.appendChild(save); btns.appendChild(cancel);
+        form.appendChild(la); form.appendChild(lp); form.appendChild(btns);
+        form.appendChild(el('p', 'gs-cost-hint', 'Just the price and who it’s with. Don’t enter policy or account numbers. Assistants don’t see amounts.'));
+        form.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          save.disabled = true;
+          try {
+            var saved = await H.setCost(state.ctx.householdId, item.id, { amount: amount.value, provider: provider.value });
+            if (saved) state.costs[item.id] = saved; else delete state.costs[item.id];
+            state.editingCost = null;
+            show(saved ? item.title + ': cost saved.' : item.title + ': cost cleared.');
+            renderTotal();
+            renderAssets();
+          } catch (err) { show(err.message, true); save.disabled = false; amount.focus(); }
+        });
+        setTimeout(function () { amount.focus(); }, 0);
+        return form;
+      }
+
+      function yearly(items) {
+        return items.reduce(function (n, i) { return n + (i.is_renewal ? H.yearlyCents(i, state.costs[i.id]) : 0); }, 0);
+      }
+      function renderTotal() {
+        var box = $('cost-total');
+        var priced = state.items.filter(function (i) { return i.is_renewal && state.costs[i.id] && state.costs[i.id].amount_cents != null; });
+        var total = yearly(state.items);
+        box.hidden = !state.canEdit || !priced.length;
+        box.textContent = priced.length ? 'Renewals: about ' + H.money(total) + ' a year across ' + priced.length +
+          (priced.length === 1 ? ' policy or fee' : ' policies and fees') : '';
       }
 
       function addUpkeepForm(asset, tracked) {
@@ -251,6 +328,8 @@
         var sub = el('p', 'gs-panel-sub gs-asset-sub');
         if (asset.description) sub.appendChild(el('span', null, asset.description));
         sub.appendChild(el('span', 'gs-pill gs-asset-use gs-use-' + asset.usage, H.usageLabel(asset)));
+        var perYear = state.canEdit ? yearly(items) : 0;
+        if (perYear) sub.appendChild(el('span', 'gs-asset-cost', H.money(perYear) + '/yr in renewals'));
         titles.appendChild(sub);
         left.appendChild(titles);
         head.appendChild(left);
@@ -419,9 +498,12 @@
       });
 
       async function load() {
-        var both = await Promise.all([H.listAssets(state.ctx.householdId), H.list(state.ctx.householdId)]);
+        var hid = state.ctx.householdId;
+        var both = await Promise.all([H.listAssets(hid), H.list(hid), state.canEdit ? H.listCosts(hid) : {}]);
         state.assets = both[0];
         state.items = both[1];
+        state.costs = both[2];
+        renderTotal();
         renderFilter();
         renderAssets();
       }

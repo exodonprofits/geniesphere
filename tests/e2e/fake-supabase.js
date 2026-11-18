@@ -4,7 +4,7 @@
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(KEY));
-      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets'].forEach(function (t) { s[t] = s[t] || []; }); return s; }
+      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets', 'home_renewal_costs'].forEach(function (t) { s[t] = s[t] || []; }); return s; }
     } catch (e) {}
     return {
       session: null,
@@ -18,7 +18,7 @@
         { id: 't2', household_id: 'h1', title: 'Old done task', status: 'done', completed_at: '2026-10-01T00:00:00Z', due_at: null }
       ],
       shopping_lists: [], shopping_items: [],
-      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], seq: 0
+      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], home_renewal_costs: [], seq: 0
     };
   }
   function save(db) { localStorage.setItem(KEY, JSON.stringify(db)); }
@@ -98,9 +98,11 @@
     // Approximate RLS: household-scoped tables visible only to members.
     var mine = db.household_members.filter(function (m) { return m.user_id === uid; }).map(function (m) { return m.household_id; });
     var owned = db.household_members.filter(function (m) { return m.user_id === uid && m.role === 'owner'; }).map(function (m) { return m.household_id; });
+    var adults = db.household_members.filter(function (m) { return m.user_id === uid && ['owner', 'adult', 'member'].indexOf(m.role) !== -1; }).map(function (m) { return m.household_id; });
     function visible(r) {
       if (self.t === 'household_invites') return owned.indexOf(r.household_id) !== -1;
       if (self.t === 'household_notifications' || self.t === 'notification_prefs') return r.user_id === uid && mine.indexOf(r.household_id) !== -1;
+      if (self.t === 'home_renewal_costs') return adults.indexOf(r.household_id) !== -1;   // 0013: owners and adults only
       return r.household_id === undefined || mine.indexOf(r.household_id) !== -1 || r.user_id === uid;
     }
     function match(r) { return visible(r) && self.filters.every(function (f) { return f(r); }); }

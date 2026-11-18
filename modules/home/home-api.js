@@ -15,9 +15,15 @@
  *   await GenieSphere.home.markDone(item)            // done today (renewal: next period), rescheduled
  *   await GenieSphere.home.remove(itemId)
  *   GenieSphere.home.status(item, now)               -> { tone, label, days }
+ *   await GenieSphere.home.listCosts(householdId)    -> { itemId: cost } (owners/adults; assistants get {})
+ *   await GenieSphere.home.setCost(householdId, itemId, { amount: '$1,240', provider })  // both empty clears it
+ *   GenieSphere.home.parseAmount('$1,240.50')        -> 124050 cents | null; throws if not a number
+ *   GenieSphere.home.money(cents) / yearlyCents(item, cost) / periodLabel(item)
  *
  * Asset: { id, kind 'place'|'vehicle', name, description, usage 'personal'|'business', owner_label }
  * Item:  { id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days }
+ * Cost:  { item_id, amount_cents, provider } per renewal period (0013, ADR-027). A separate
+ *        table so RLS hides amounts from assistants; not sent to AI. No policy numbers.
  *
  * Tasks are not created here: the database (0009, 0011) adds a household task
  * `lead_days` before each item is due (a week; a renewal about a month), titled
@@ -31,6 +37,8 @@
   function check(res) { if (res.error) throw res.error; return res.data; }
   var COLS = 'id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days, active, created_at';
   var ASSET_COLS = 'id, kind, name, description, usage, owner_label, created_at';
+  var COST_COLS = 'item_id, amount_cents, provider, updated_at';
+  var PER_YEAR = { 30: 12, 90: 4, 180: 2, 182: 2, 365: 1, 730: 0.5 };
 
   var PLACE_CATALOG = [
     { key: 'hvac_filter', title: 'Replace HVAC air filter', every: 90, hint: 'Better air, lower energy bills', common: true },
@@ -44,7 +52,8 @@
     { key: 'fridge_filter', title: 'Replace fridge water filter', every: 180, hint: 'Check the model in the door' },
     { key: 'sump_pump', title: 'Test sump pump', every: 90, hint: 'Pour a bucket of water into the pit' },
     { key: 'dishwasher_filter', title: 'Clean dishwasher filter', every: 30, hint: 'Twist out, rinse, put back' },
-    { key: 'outdoor_faucets', title: 'Winterize outdoor faucets', every: 365, hint: 'Before the first freeze' }
+    { key: 'outdoor_faucets', title: 'Winterize outdoor faucets', every: 365, hint: 'Before the first freeze' },
+    { key: 'home_insurance', title: 'Home insurance renewal', every: 365, hint: 'Renewal date is on the declarations page', common: true, renewal: true, lead: 30 }
   ];
   var VEHICLE_CATALOG = [
     { key: 'oil_change', title: 'Oil change', every: 180, hint: 'Or at the mileage on the sticker, whichever comes first', common: true },
@@ -193,6 +202,43 @@
       if (days === 0) return { tone: 'warn', label: 'Due today', days: days };
       if (days <= 7) return { tone: 'warn', label: 'Due in ' + days + (days === 1 ? ' day' : ' days'), days: days };
       return { tone: 'ok', label: 'Next ' + when, days: days };
+    },
+
+    // ── What renewals cost (owners and adults; RLS returns nothing to assistants) ──
+    async listCosts(householdId) {
+      var rows = check(await db().from('home_renewal_costs').select(COST_COLS).eq('household_id', householdId));
+      var map = {};
+      rows.forEach(function (r) { map[r.item_id] = r; });
+      return map;
+    },
+    async setCost(householdId, itemId, c) {
+      var cents = this.parseAmount(c.amount);
+      var provider = String(c.provider || '').replace(/\s+/g, ' ').trim().slice(0, 60) || null;
+      if (cents == null && !provider) {
+        check(await db().from('home_renewal_costs').delete().eq('item_id', itemId));
+        return null;
+      }
+      var out = check(await db().from('home_renewal_costs').upsert({ item_id: itemId, household_id: householdId,
+        amount_cents: cents, provider: provider, updated_at: new Date().toISOString() }, { onConflict: 'item_id' }).select(COST_COLS));
+      return out[0];
+    },
+    parseAmount: function (v) {
+      var t = String(v == null ? '' : v).replace(/[$,\s]/g, '');
+      if (!t) return null;
+      if (!/^\d{1,7}(\.\d{1,2})?$/.test(t)) throw new Error('Enter the amount in dollars, e.g. 1,240 or 1240.50.');
+      return Math.round(Number(t) * 100);
+    },
+    money: function (cents) {
+      return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD',
+        minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100);
+    },
+    yearlyCents: function (item, cost) {
+      if (!cost || cost.amount_cents == null) return 0;
+      return Math.round(cost.amount_cents * (PER_YEAR[item.every_days] || 365 / item.every_days));
+    },
+    periodLabel: function (item) {
+      return ({ 30: 'a month', 90: 'every 3 months', 180: 'every 6 months', 182: 'every 6 months', 365: 'a year', 730: 'every 2 years' })[item.every_days]
+        || 'every ' + item.every_days + ' days';
     },
     addDays: addDays,
     today: today
