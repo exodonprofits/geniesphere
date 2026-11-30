@@ -5,48 +5,447 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Home upkeep · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261112a" />
 </head>
 <body data-gs-shell="home">
-  <main class="gs-shell" style="max-width:820px">
+  <main class="gs-shell">
     <header class="gs-page-header">
       <div>
         <p class="gs-eyebrow"><span data-gs-icon="wrench"></span>Home Genie</p>
-        <h1 class="gs-title">Home upkeep</h1>
-        <p class="gs-subtitle">Maintenance, inventory, warranties, reminders</p>
+        <h1 class="gs-title">Homes &amp; <em>vehicles</em></h1>
+        <p id="household-label" class="gs-subtitle">Loading…</p>
+        <div id="filter" class="gs-seg" role="group" aria-label="Show" hidden></div>
       </div>
     </header>
+    <p id="status" class="gs-status" role="status"></p>
 
-    <section class="gs-panel">
+    <!-- One card per place or vehicle -->
+    <div id="assets"></div>
+
+    <!-- Choose upkeep for a new place or vehicle -->
+    <section id="setup-panel" class="gs-panel" hidden>
       <div class="gs-panel-head">
         <div class="gs-panel-head-left">
-          <span class="gs-panel-icon" data-gs-icon="wrench"></span>
+          <span id="setup-icon" class="gs-panel-icon" data-gs-icon="house"></span>
           <div>
-            <h2 class="gs-panel-title">Coming in GenieSphere 0.1</h2>
-            <p class="gs-panel-sub">Home Genie comes after Nutrition.</p>
+            <h2 id="setup-title" class="gs-panel-title">What does it need?</h2>
+            <p id="setup-sub" class="gs-panel-sub">Pick the upkeep that applies. A task appears on the household list before each one is due.</p>
           </div>
         </div>
-        <span class="gs-pill gs-pill-lg">Not set up</span>
       </div>
-      <div class="gs-panel-body">
-        <p style="margin:0;font-size:15px;line-height:1.6">Recurring home maintenance that creates household tasks, plus an inventory of what you own and when warranties end.</p>
-      </div>
+      <ul id="setup-list" class="gs-list gs-panel-body gs-upkeep-list"></ul>
       <div class="gs-panel-foot">
-        <span>Nothing to do here yet.</span>
-        <a href="/core/dashboard/index.html" class="gs-item-action">Back to dashboard →</a>
+        <span>Not sure when something was last done, or when it expires? Leave it on “not sure”: those are spread over the coming weeks.</span>
+        <button id="start-btn" class="gs-btn gs-btn-primary" type="button">Start schedule</button>
       </div>
+    </section>
+
+    <!-- Add a place or vehicle -->
+    <p id="assistant-note" class="gs-plan-note" hidden>You can mark upkeep done. An adult in the household adds homes and vehicles and changes schedules.</p>
+
+    <section id="asset-panel" class="gs-panel">
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="sparkle"></span>
+          <div>
+            <h2 id="asset-panel-title" class="gs-panel-title">Add a home or vehicle</h2>
+            <p class="gs-panel-sub">Homes you live in, and the family’s vehicles. Mark business vehicles so they can be handed off or filtered. Rentals live in Rental Genie.</p>
+          </div>
+        </div>
+      </div>
+      <form id="asset-form" class="gs-panel-body gs-asset-form" novalidate>
+        <div id="kind" class="gs-seg gs-seg-inline" role="group" aria-label="What is it">
+          <button type="button" class="gs-seg-btn" data-kind="place" aria-pressed="true">Home</button>
+          <button type="button" class="gs-seg-btn" data-kind="vehicle" aria-pressed="false">Vehicle</button>
+        </div>
+        <label class="gs-label">Name
+          <input id="as-name" class="gs-input" type="text" maxlength="60" placeholder="e.g. Main house" autocomplete="off" />
+        </label>
+        <label class="gs-label">Details <span class="gs-label-hint">(optional)</span>
+          <input id="as-desc" class="gs-input" type="text" maxlength="80" placeholder="e.g. South Elgin" autocomplete="off" />
+        </label>
+        <label id="as-usage-wrap" class="gs-label" hidden>Use
+          <select id="as-usage" class="gs-input"></select>
+        </label>
+        <label id="as-owner-wrap" class="gs-label" hidden>Owned by <span class="gs-label-hint">(optional)</span>
+          <input id="as-owner" class="gs-input" type="text" maxlength="80" placeholder="e.g. Victoria Nails" autocomplete="off" />
+        </label>
+        <button id="as-btn" class="gs-btn gs-btn-primary gs-asset-form-btn" type="submit">Next: choose upkeep</button>
+      </form>
     </section>
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js"></script>
-  <script src="/shared/js/gs-client.js"></script>
-  <script src="/shared/js/gs-auth.js"></script>
-  <script src="/shared/components/gs-shell.js"></script>
+  <script src="/shared/js/app-config.js?v=20261112a"></script>
+  <script src="/shared/js/gs-client.js?v=20261112a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261112a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261112a"></script>
+  <script src="/core/household/household.js?v=20261112a"></script>
+  <script src="/modules/home/home-api.js?v=20261112a"></script>
   <script>
-    window.GenieSphere.auth.requireSession().catch(function () {
-      window.location.href = '/core/auth/login.html';
-    });
+    (function () {
+      var GS = window.GenieSphere;
+      var H = GS.home;
+      var state = { ctx: null, canEdit: false, assets: [], items: [], filter: 'all', open: {}, setupFor: null, kind: 'place', adding: {} };
+      var PLACEHOLDERS = {
+        place: ['e.g. Main house, Lake house', 'e.g. South Elgin'],
+        vehicle: ['e.g. F-150', 'e.g. 2022 Ford F-150']
+      };
+      function $(id) { return document.getElementById(id); }
+      function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text != null) node.textContent = text;
+        return node;
+      }
+      function icon(name, cls) {
+        var span = el('span', cls);
+        span.appendChild(GS.shell.icon(name));
+        return span;
+      }
+      function show(message, isError) {
+        $('status').textContent = message || '';
+        $('status').classList.toggle('gs-error', !!isError);
+      }
+      function frequencySelect(value, label) {
+        var s = el('select', 'gs-input gs-upkeep-every');
+        s.setAttribute('aria-label', label);
+        H.FREQUENCIES.forEach(function (f) { s.appendChild(new Option(f[1], String(f[0]))); });
+        if (!H.FREQUENCIES.some(function (f) { return f[0] === value; })) s.appendChild(new Option(H.frequencyLabel(value), String(value)));
+        s.value = String(value);
+        return s;
+      }
+      function shortDate(d) {
+        var p = d.split('-');
+        return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      }
+      function kindIcon(asset) { return asset.kind === 'vehicle' ? 'car' : 'house'; }
+
+      // ── Filter: All / Personal / Business (only when there's a mix) ──
+      function renderFilter() {
+        var box = $('filter');
+        box.textContent = '';
+        var used = H.USES.filter(function (u) { return state.assets.some(function (a) { return a.usage === u[0]; }); });
+        box.hidden = used.length < 2;
+        if (box.hidden) { state.filter = 'all'; return; }
+        [['all', 'All']].concat(used).forEach(function (u) {
+          var n = u[0] === 'all' ? state.assets.length : state.assets.filter(function (a) { return a.usage === u[0]; }).length;
+          var b = el('button', 'gs-seg-btn', u[1] + ' · ' + n);
+          b.type = 'button';
+          b.setAttribute('aria-pressed', String(state.filter === u[0]));
+          b.addEventListener('click', function () { state.filter = u[0]; renderFilter(); renderAssets(); });
+          box.appendChild(b);
+        });
+      }
+
+      // ── One card per place or vehicle ──
+      function itemRow(item) {
+        var st = H.status(item, new Date());
+        var li = el('li', 'gs-upkeep');
+        var main = el('div', 'gs-upkeep-main');
+        main.appendChild(el('p', 'gs-task-title', item.title));
+        main.appendChild(el('p', 'gs-task-meta', (item.is_renewal ? 'Renews ' + H.frequencyLabel(item.every_days).toLowerCase() : H.frequencyLabel(item.every_days)) +
+          (item.last_done ? ' · last done ' + shortDate(item.last_done) : '')));
+        li.appendChild(main);
+        li.appendChild(el('span', 'gs-pill ' + st.tone, st.label));
+
+        var actions = el('div', 'gs-upkeep-actions');
+        var done = el('button', 'gs-btn gs-btn-sm', item.is_renewal ? 'Renewed' : 'Done today');
+        done.type = 'button';
+        done.addEventListener('click', async function () {
+          done.disabled = true;
+          var next = H.nextAfterDone(item);
+          try {
+            await H.markDone(item);
+            show(item.title + (item.is_renewal ? ': renewed. Next expiry ' : ': done. Next one ') + shortDate(next) + '.');
+            await load();
+          } catch (err) { show(err.message, true); done.disabled = false; }
+        });
+        actions.appendChild(done);
+        // Assistants mark upkeep done; schedules are for adults (ADR-026).
+        if (!state.canEdit) { li.appendChild(actions); return li; }
+        var every = frequencySelect(item.every_days, 'How often: ' + item.title);
+        every.addEventListener('change', async function () {
+          every.disabled = true;
+          var days = Number(every.value);
+          try {
+            var next = item.is_renewal ? item.next_due : H.addDays(item.last_done || H.today(), days);
+            if (next < H.today()) next = H.today();
+            await H.update(item.id, { everyDays: days, nextDue: next });
+            show(item.title + ': now ' + H.frequencyLabel(days).toLowerCase() + '.');
+            await load();
+          } catch (err) { show(err.message, true); every.disabled = false; }
+        });
+        actions.appendChild(every);
+        var remove = el('button', 'gs-icon-btn', '×');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', 'Stop tracking ' + item.title);
+        remove.addEventListener('click', async function () {
+          remove.disabled = true;
+          try { await H.remove(item.id); show('Stopped tracking: ' + item.title); await load(); }
+          catch (err) { show(err.message, true); remove.disabled = false; }
+        });
+        actions.appendChild(remove);
+        li.appendChild(actions);
+        return li;
+      }
+
+      function addUpkeepForm(asset, tracked) {
+        var form = el('form', 'gs-panel-body gs-task-form gs-upkeep-add');
+        form.noValidate = true;
+        var lt = el('label', 'gs-label gs-task-form-title', 'What');
+        var title = el('input', 'gs-input');
+        title.type = 'text'; title.maxLength = 120; title.autocomplete = 'off';
+        title.placeholder = asset.kind === 'vehicle' ? 'e.g. Replace tires' : 'e.g. Service the pool heater';
+        var dl = el('datalist');
+        dl.id = 'sugg-' + asset.id;
+        title.setAttribute('list', dl.id);
+        H.catalogFor(asset).filter(function (c) { return tracked.indexOf(c.key) === -1; })
+          .forEach(function (c) { dl.appendChild(new Option(c.title)); });
+        lt.appendChild(title); lt.appendChild(dl);
+        var lf = el('label', 'gs-label', 'How often');
+        var every = el('select', 'gs-input');
+        H.FREQUENCIES.forEach(function (f) { every.appendChild(new Option(f[1], String(f[0]))); });
+        every.value = '365';
+        lf.appendChild(every);
+        var ll = el('label', 'gs-label', 'Last done');
+        var last = el('select', 'gs-input');
+        H.LAST_DONE.forEach(function (o) { last.appendChild(new Option(o[1].replace('Last done: ', ''), o[0] == null ? '' : String(o[0]))); });
+        ll.appendChild(last);
+        var btn = el('button', 'gs-btn gs-btn-primary gs-task-form-btn', 'Add');
+        btn.type = 'submit';
+        title.addEventListener('change', function () {
+          var c = H.catalogFor(asset).find(function (x) { return x.title === title.value; });
+          if (c) every.value = String(c.every === 182 ? 180 : c.every);
+        });
+        form.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          var name = title.value.trim();
+          if (!name) { show('Name the upkeep first.', true); title.focus(); return; }
+          var c = H.catalogFor(asset).find(function (x) { return x.title === name; });
+          btn.disabled = true;
+          try {
+            await H.add(state.ctx.householdId, asset.id, [{ key: c ? c.key : null, title: name, everyDays: Number(every.value),
+              daysAgo: last.value === '' ? null : Number(last.value), renewal: c && c.renewal, leadDays: c && c.lead }]);
+            show('Added: ' + name + ' · ' + asset.name);
+            state.adding[asset.id] = false;
+            await load();
+          } catch (err) { show(err.message, true); btn.disabled = false; }
+        });
+        form.appendChild(lt); form.appendChild(lf); form.appendChild(ll); form.appendChild(btn);
+        return form;
+      }
+
+      function assetCard(asset) {
+        var items = state.items.filter(function (i) { return i.asset_id === asset.id; });
+        var now = new Date();
+        var due = items.filter(function (i) { return H.status(i, now).days <= (i.lead_days || 7); }).length;
+        var card = el('section', 'gs-panel gs-asset');
+        card.id = 'asset-' + asset.id;
+
+        var head = el('div', 'gs-panel-head');
+        var left = el('div', 'gs-panel-head-left');
+        left.appendChild(icon(kindIcon(asset), 'gs-panel-icon'));
+        var titles = el('div');
+        titles.appendChild(el('h2', 'gs-panel-title', asset.name));
+        var sub = el('p', 'gs-panel-sub gs-asset-sub');
+        if (asset.description) sub.appendChild(el('span', null, asset.description));
+        sub.appendChild(el('span', 'gs-pill gs-asset-use gs-use-' + asset.usage, H.usageLabel(asset)));
+        titles.appendChild(sub);
+        left.appendChild(titles);
+        head.appendChild(left);
+        head.appendChild(el('span', 'gs-pill gs-pill-lg ' + (due ? 'warn' : items.length ? 'ok' : ''),
+          due ? due + ' due soon' : items.length ? 'On track' : 'No upkeep yet'));
+        card.appendChild(head);
+
+        if (!items.length) {
+          var empty = el('div', 'gs-panel-body gs-asset-empty');
+          empty.appendChild(el('p', 'gs-empty', 'Nothing tracked for ' + asset.name + ' yet.'));
+          if (state.canEdit) {
+            var pick = el('button', 'gs-btn gs-btn-primary gs-btn-sm', 'Choose upkeep');
+            pick.type = 'button';
+            pick.addEventListener('click', function () { openSetup(asset); });
+            empty.appendChild(pick);
+          }
+          card.appendChild(empty);
+        } else {
+          var list = el('ul', 'gs-list gs-panel-body gs-upkeep-list');
+          var openAll = !!state.open[asset.id];
+          var shown = openAll ? items : items.slice(0, 3);
+          shown.forEach(function (i) { list.appendChild(itemRow(i)); });
+          card.appendChild(list);
+          if (state.adding[asset.id]) card.appendChild(addUpkeepForm(asset, items.map(function (i) { return i.template_key; })));
+        }
+
+        var foot = el('div', 'gs-panel-foot gs-asset-foot');
+        if (items.length > 3) {
+          var more = el('button', 'gs-link-btn', state.open[asset.id] ? 'Show fewer' : 'Show all ' + items.length);
+          more.type = 'button';
+          more.addEventListener('click', function () { state.open[asset.id] = !state.open[asset.id]; renderAssets(); });
+          foot.appendChild(more);
+        } else foot.appendChild(el('span'));
+        var tools = el('span', 'gs-asset-tools');
+        if (!state.canEdit) { foot.appendChild(tools); card.appendChild(foot); return card; }
+        if (items.length) {
+          var add = el('button', 'gs-link-btn', state.adding[asset.id] ? 'Cancel' : '+ Add upkeep');
+          add.type = 'button';
+          add.addEventListener('click', function () { state.adding[asset.id] = !state.adding[asset.id]; state.open[asset.id] = true; renderAssets(); });
+          tools.appendChild(add);
+        }
+        var rm = el('button', 'gs-link-btn gs-link-quiet', 'Remove');
+        rm.type = 'button';
+        rm.setAttribute('aria-label', 'Stop tracking ' + asset.name);
+        rm.addEventListener('click', async function () {
+          if (!window.confirm('Stop tracking ' + asset.name + ' and its upkeep? Its open tasks are removed too.')) return;
+          rm.disabled = true;
+          try { await H.removeAsset(asset.id); show('Stopped tracking ' + asset.name + '.'); await load(); }
+          catch (err) { show(err.message, true); rm.disabled = false; }
+        });
+        tools.appendChild(rm);
+        foot.appendChild(tools);
+        card.appendChild(foot);
+        return card;
+      }
+
+      function renderAssets() {
+        var box = $('assets');
+        box.textContent = '';
+        state.assets.filter(function (a) { return state.filter === 'all' || a.usage === state.filter; })
+          .forEach(function (a) { box.appendChild(assetCard(a)); });
+        $('asset-panel-title').textContent = state.assets.length ? 'Add another home or vehicle' : 'Add a home or vehicle';
+      }
+
+      // ── Setup: choose upkeep for one place or vehicle ──
+      function openSetup(asset) {
+        state.setupFor = asset;
+        var list = $('setup-list');
+        list.textContent = '';
+        $('setup-title').textContent = 'What does ' + asset.name + ' need?';
+        $('setup-sub').textContent = asset.kind === 'vehicle'
+          ? 'Pick the upkeep that applies. Tasks appear a week before each job, and about a month before a renewal expires.'
+          : 'Pick the upkeep that applies. A task appears on the household list a week before each one is due.';
+        var ic = $('setup-icon');
+        ic.textContent = '';
+        ic.appendChild(GS.shell.icon(kindIcon(asset)));
+        H.catalogFor(asset).forEach(function (c) {
+          var li = el('li', 'gs-upkeep gs-upkeep-setup');
+          var box = el('input');
+          box.type = 'checkbox';
+          box.checked = !!c.common;
+          box.dataset.key = c.key;
+          box.setAttribute('aria-label', c.title);
+          li.appendChild(box);
+          var main = el('div', 'gs-upkeep-main');
+          main.appendChild(el('p', 'gs-task-title', c.title));
+          main.appendChild(el('p', 'gs-task-meta', c.hint));
+          li.appendChild(main);
+          var every = frequencySelect(c.every, 'How often: ' + c.title);
+          every.dataset.role = 'every';
+          li.appendChild(every);
+          var last = el('select', 'gs-input gs-upkeep-last');
+          (c.renewal ? H.expiryOptions() : H.LAST_DONE).forEach(function (o) { last.appendChild(new Option(o[1], o[0] == null ? '' : String(o[0]))); });
+          last.dataset.role = c.renewal ? 'expires' : 'last';
+          last.setAttribute('aria-label', (c.renewal ? 'Expires: ' : 'Last done: ') + c.title);
+          li.appendChild(last);
+          box.addEventListener('change', function () { li.classList.toggle('gs-upkeep-off', !box.checked); updateStart(); });
+          li.classList.toggle('gs-upkeep-off', !box.checked);
+          list.appendChild(li);
+        });
+        $('setup-panel').hidden = false;
+        $('asset-panel').hidden = true;
+        updateStart();
+        $('setup-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      function updateStart() {
+        var n = $('setup-list').querySelectorAll('input[type=checkbox]:checked').length;
+        $('start-btn').textContent = n ? 'Start schedule (' + n + ')' : 'Choose at least one';
+        $('start-btn').disabled = !n;
+      }
+      $('start-btn').addEventListener('click', async function () {
+        var asset = state.setupFor;
+        var picks = [];
+        $('setup-list').querySelectorAll('li').forEach(function (li) {
+          var box = li.querySelector('input[type=checkbox]');
+          if (!box.checked) return;
+          var c = H.findTemplate(box.dataset.key);
+          var sel = li.querySelector('[data-role=last], [data-role=expires]');
+          var pick = { key: c.key, title: c.title, everyDays: Number(li.querySelector('[data-role=every]').value), renewal: !!c.renewal, leadDays: c.lead };
+          if (sel.dataset.role === 'expires') pick.nextDue = sel.value || null;
+          else pick.daysAgo = sel.value === '' ? null : Number(sel.value);
+          picks.push(pick);
+        });
+        $('start-btn').disabled = true;
+        show('Setting up ' + asset.name + '…');
+        try {
+          await H.add(state.ctx.householdId, asset.id, picks);
+          show(asset.name + ' is set up. Tasks appear on the household list before each one is due.');
+          state.setupFor = null;
+          $('setup-panel').hidden = true;
+          $('asset-panel').hidden = false;
+          await load();
+          var card = document.getElementById('asset-' + asset.id);
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } catch (err) { show(err.message, true); updateStart(); }
+      });
+
+      // ── Add a place or vehicle ──
+      function setKind(kind) {
+        state.kind = kind;
+        $('kind').querySelectorAll('.gs-seg-btn').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.kind === kind)); });
+        $('as-name').placeholder = PLACEHOLDERS[kind][0];
+        $('as-desc').placeholder = PLACEHOLDERS[kind][1];
+        // Homes are always personal; only vehicles can be business-owned (ADR-021).
+        $('as-usage-wrap').hidden = kind !== 'vehicle';
+        if (kind !== 'vehicle') $('as-usage').value = 'personal';
+        $('as-owner-wrap').hidden = kind !== 'vehicle' || $('as-usage').value === 'personal';
+      }
+      $('kind').addEventListener('click', function (e) {
+        var b = e.target.closest('.gs-seg-btn');
+        if (b) setKind(b.dataset.kind);
+      });
+      $('as-usage').addEventListener('change', function () { $('as-owner-wrap').hidden = $('as-usage').value === 'personal'; });
+      $('asset-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        $('as-btn').disabled = true;
+        try {
+          var asset = await H.addAsset(state.ctx.householdId, { kind: state.kind, name: $('as-name').value, description: $('as-desc').value,
+            usage: $('as-usage').value, ownerLabel: $('as-owner').value });
+          $('as-name').value = ''; $('as-desc').value = ''; $('as-owner').value = '';
+          $('as-usage').value = 'personal'; $('as-owner-wrap').hidden = true;
+          await load();
+          openSetup(asset);
+        } catch (err) { show(err.message, true); }
+        finally { $('as-btn').disabled = false; }
+      });
+
+      async function load() {
+        var both = await Promise.all([H.listAssets(state.ctx.householdId), H.list(state.ctx.householdId)]);
+        state.assets = both[0];
+        state.items = both[1];
+        renderFilter();
+        renderAssets();
+      }
+
+      (async function init() {
+        H.USES.forEach(function (u) { $('as-usage').appendChild(new Option(u[1], u[0])); });
+        setKind('place');
+        try {
+          var session = await GS.auth.requireSession();
+          if (!session) return;
+          var ctx = await GS.household.current();
+          if (!ctx) { $('household-label').textContent = 'You are not part of a household yet.'; return; }
+          state.ctx = ctx;
+          state.canEdit = GS.household.canEdit(ctx);
+          $('household-label').textContent = ctx.name;
+          // Assistants see homes and vehicles and mark upkeep done; adults add and change them.
+          $('asset-panel').hidden = !state.canEdit;
+          $('assistant-note').hidden = state.canEdit;
+          await load();
+        } catch (err) {
+          show(err.message || 'Could not load Home Genie.', true);
+        }
+      })();
+    })();
   </script>
 </body>
 </html>

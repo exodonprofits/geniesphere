@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Genie · GenieSphere</title>
+  <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261112a" />
+</head>
+<body data-gs-shell="genie">
+  <main class="gs-shell">
+    <header class="gs-page-header">
+      <div>
+        <p class="gs-eyebrow"><span data-gs-icon="sparkle"></span>Genie</p>
+        <h1 class="gs-title">Your household <em>assistant</em></h1>
+        <p id="household-label" class="gs-subtitle">Loading…</p>
+      </div>
+    </header>
+    <p id="status" class="gs-status" role="status"></p>
+
+    <section class="gs-panel">
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="list"></span>
+          <div>
+            <h2 class="gs-panel-title">This week</h2>
+            <p id="brief-sub" class="gs-panel-sub">What needs someone in the next 7 days.</p>
+          </div>
+        </div>
+        <span id="brief-count" class="gs-pill gs-pill-lg">…</span>
+      </div>
+      <div class="gs-panel-body">
+        <ul id="brief" class="gs-genie-brief"></ul>
+        <a href="/core/tasks/index.html" class="gs-link-more">Open all tasks</a>
+      </div>
+    </section>
+
+    <section class="gs-panel gs-genie-panel">
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon gs-genie-mark" data-gs-icon="sparkle"></span>
+          <div>
+            <h2 class="gs-panel-title">Ask Genie</h2>
+            <p class="gs-panel-sub">Genie suggests; nothing changes until you tap Approve.</p>
+          </div>
+        </div>
+      </div>
+      <div id="genie-chat" class="gs-panel-body"></div>
+    </section>
+
+    <section class="gs-panel">
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="shield"></span>
+          <div>
+            <h2 class="gs-panel-title">What Genie can do</h2>
+            <p class="gs-panel-sub">Genie is the household’s brain, not its hands.</p>
+          </div>
+        </div>
+      </div>
+      <div class="gs-panel-body">
+        <ul id="can" class="gs-genie-can"></ul>
+        <p class="gs-genie-never"><strong>Never:</strong> pays, books, calls, or sends anything on its own. It can’t see bank or card details, and only sees this household’s data.</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="/shared/vendor/supabase.min.js"></script>
+  <script src="/shared/js/app-config.js?v=20261112a"></script>
+  <script src="/shared/js/gs-client.js?v=20261112a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261112a"></script>
+  <script src="/core/household/household.js?v=20261112a"></script>
+  <script src="/core/notifications/notifications.js?v=20261112a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261112a"></script>
+  <script src="/core/ai/ai-gateway.js?v=20261112a"></script>
+  <script src="/core/tasks/tasks.js?v=20261112a"></script>
+  <script src="/modules/grocery/grocery-api.js?v=20261112a"></script>
+  <script src="/core/genie/genie.js?v=20261112a"></script>
+  <script src="/core/genie/genie-chat.js?v=20261112a"></script>
+  <script>
+    (function () {
+      var GS = window.GenieSphere, G = GS.genie;
+      var state = { ctx: null, members: [], tasks: [] };
+
+      function $(id) { return document.getElementById(id); }
+      function el(tag, cls, text) {
+        var n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = text;
+        return n;
+      }
+      function status(msg, isError) { $('status').textContent = msg || ''; $('status').classList.toggle('gs-error', !!isError); }
+      function nameOf(userId) {
+        var m = state.members.find(function (x) { return x.userId === userId; });
+        return m ? G.memberName(m) : 'Anyone';
+      }
+
+      // ── This week (no AI) ──
+      function renderBrief() {
+        var b = G.briefing(state.tasks, new Date());
+        var list = $('brief'); list.textContent = '';
+        var n = b.lines.length;
+        $('brief-count').textContent = n ? n + ' to do' : 'All clear';
+        $('brief-count').className = 'gs-pill gs-pill-lg' + (b.counts.overdue ? ' urgent' : n ? '' : ' ok');
+        $('brief-sub').textContent = n
+          ? [b.counts.overdue ? b.counts.overdue + ' overdue' : null, b.counts.week ? b.counts.week + ' due this week' : null,
+             b.counts.unassigned ? b.counts.unassigned + ' with nobody on it' : null].filter(Boolean).join(' · ')
+          : 'Nothing is overdue or due in the next 7 days.';
+        if (!n) { list.appendChild(el('li', 'gs-genie-brief-empty', 'Enjoy the quiet week.')); return; }
+        b.lines.slice(0, 6).forEach(function (line) {
+          var li = el('li', 'gs-genie-brief-row gs-tone-' + line.tone);
+          var main = el('div', 'gs-genie-brief-main');
+          main.appendChild(el('span', 'gs-genie-brief-title', line.task.title));
+          main.appendChild(el('span', 'gs-genie-brief-meta', line.when + ' · ' + nameOf(line.task.assigned_to)));
+          li.appendChild(main);
+          list.appendChild(li);
+        });
+        if (n > 6) list.appendChild(el('li', 'gs-genie-brief-empty', '+ ' + (n - 6) + ' more on the Tasks page'));
+      }
+
+      async function loadTasks() {
+        state.tasks = await GS.tasks.listOpen(state.ctx.householdId);
+        renderBrief();
+      }
+
+      // An approved Genie suggestion changed the tasks: refresh "This week".
+      window.addEventListener('gs:data-changed', function (e) {
+        if (state.ctx && e.detail && e.detail.kind === 'tasks') loadTasks().catch(function (err) { status(err.message, true); });
+      });
+
+      (async function init() {
+        G.ACTIONS.forEach(function (a) {
+          var li = el('li'); li.appendChild(el('strong', null, a[0])); li.appendChild(document.createTextNode(' ' + a[1]));
+          $('can').appendChild(li);
+        });
+        try {
+          var session = await GS.auth.requireSession();
+          if (!session) return;
+          GS.genieChat.mount({ body: $('genie-chat'), page: 'genie' });
+          var ctx = await GS.household.current();
+          if (!ctx) { $('household-label').textContent = 'You are not part of a household yet.'; return; }
+          state.ctx = ctx;
+          $('household-label').textContent = ctx.name || 'Your household';
+          state.members = await GS.household.members(ctx.householdId);
+          await loadTasks();
+        } catch (e) {
+          status(e.message || 'Could not load Genie.', true);
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>

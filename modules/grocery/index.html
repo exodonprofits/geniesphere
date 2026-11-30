@@ -4,14 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Grocery Genie · GenieSphere</title>
-  <link rel="stylesheet" href="/shared/css/app.css" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261112a" />
 </head>
 <body data-gs-shell="grocery">
-  <main class="gs-shell" style="max-width:820px">
+  <main class="gs-shell">
     <header class="gs-page-header">
       <div>
         <p class="gs-eyebrow"><span data-gs-icon="cart"></span>Grocery Genie</p>
-        <h1 class="gs-title">Shopping list</h1>
+        <h1 class="gs-title">Shopping <em>list</em></h1>
         <p class="gs-subtitle">Shared with everyone in <span id="household-name">your household</span>. Check items off as you shop.</p>
       </div>
     </header>
@@ -40,11 +40,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js"></script>
-  <script src="/shared/js/gs-client.js"></script>
-  <script src="/shared/js/gs-auth.js"></script>
-  <script src="/shared/components/gs-shell.js"></script>
-  <script src="/core/household/household.js"></script>
+  <script src="/shared/js/app-config.js?v=20261112a"></script>
+  <script src="/shared/js/gs-client.js?v=20261112a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261112a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261112a"></script>
+  <script src="/core/household/household.js?v=20261112a"></script>
+  <script src="/modules/grocery/grocery-api.js?v=20261112a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -58,17 +59,6 @@
         status.classList.toggle('gs-error', !!isError);
       }
 
-      async function activeListId(householdId) {
-        var found = await db().from('shopping_lists')
-          .select('id').eq('household_id', householdId).is('archived_at', null)
-          .order('created_at', { ascending: true }).limit(1);
-        if (found.error) throw found.error;
-        if (found.data.length) return found.data[0].id;
-        var created = await db().from('shopping_lists')
-          .insert({ household_id: householdId, title: 'Shopping list' }).select('id').single();
-        if (created.error) throw created.error;
-        return created.data.id;
-      }
 
       async function loadItems() {
         var result = await db().from('shopping_items')
@@ -184,6 +174,11 @@
         } catch (err) { show(err.message, true); }
       });
 
+      // Genie added items from the floating chat.
+      window.addEventListener('gs:data-changed', function (e) {
+        if (state.listId && e.detail && e.detail.kind === 'grocery') loadItems().catch(function (err) { show(err.message, true); });
+      });
+
       // Pick up changes other household members made while this tab was hidden.
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible' && state.listId) {
@@ -203,7 +198,7 @@
           }
           state.householdId = ctx.householdId;
           document.getElementById('household-name').textContent = ctx.name;
-          state.listId = await activeListId(ctx.householdId);
+          state.listId = await GS.grocery.activeListId(ctx.householdId);
           await loadItems();
         } catch (err) {
           show(err.message || 'Could not load the list.', true);

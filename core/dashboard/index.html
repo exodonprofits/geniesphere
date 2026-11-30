@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Dashboard · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261112a" />
 </head>
 <body data-gs-shell="dashboard">
   <main class="gs-shell">
@@ -56,7 +56,7 @@
       </div>
       <div class="gs-panel-foot">
         <span id="today-foot">Checking your household…</span>
-        <a href="#open-tasks" class="gs-item-action">Open tasks →</a>
+        <a href="/core/tasks/index.html" class="gs-item-action">Open tasks →</a>
       </div>
     </section>
 
@@ -69,13 +69,13 @@
         <span class="gs-module-cta">Open list →</span>
       </a>
       <a class="gs-module" href="/modules/nutrition/index.html">
-        <span class="gs-module-top"><span class="gs-tile accent" data-gs-icon="leaf"></span><span class="gs-pill">Not set up</span></span>
+        <span class="gs-module-top"><span class="gs-tile accent" data-gs-icon="leaf"></span><span id="nutrition-pill" class="gs-pill">Not set up</span></span>
         <h3 class="gs-module-name">Nutrition Genie</h3>
         <p class="gs-module-desc">Weekly meal plans for your family, turned into a grocery list in one step.</p>
         <span class="gs-module-cta">Open Nutrition →</span>
       </a>
       <a class="gs-module" href="/modules/home/index.html">
-        <span class="gs-module-top"><span class="gs-tile accent" data-gs-icon="wrench"></span><span class="gs-pill">Not set up</span></span>
+        <span class="gs-module-top"><span class="gs-tile accent" data-gs-icon="wrench"></span><span id="home-pill" class="gs-pill">Not set up</span></span>
         <h3 class="gs-module-name">Home Genie</h3>
         <p class="gs-module-desc">Maintenance that turns into tasks, plus inventory and warranty dates.</p>
         <span class="gs-module-cta">Open Home →</span>
@@ -89,11 +89,11 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js"></script>
-  <script src="/shared/js/gs-client.js"></script>
-  <script src="/shared/js/gs-auth.js"></script>
-  <script src="/shared/components/gs-shell.js"></script>
-  <script src="/core/household/household.js"></script>
+  <script src="/shared/js/app-config.js?v=20261112a"></script>
+  <script src="/shared/js/gs-client.js?v=20261112a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261112a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261112a"></script>
+  <script src="/core/household/household.js?v=20261112a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -127,12 +127,29 @@
         return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
       }
 
-      // overdue | soon (within 3 days) | later | none
+      // overdue | soon (today .. 3 days) | later | none, by calendar day, so a
+      // task due today is "due today", not overdue.
       function dueState(iso) {
         if (!iso) return 'none';
-        var ms = new Date(iso).getTime() - Date.now();
-        if (ms < 0) return 'overdue';
-        return ms <= 3 * DAY ? 'soon' : 'later';
+        var d = new Date(iso), now = new Date();
+        var days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / DAY);
+        if (days < 0) return 'overdue';
+        return days <= 3 ? 'soon' : 'later';
+      }
+
+      function mondayOf(date) {
+        var d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+        d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      }
+
+      // Tonight's dinner from this week's plan (or the day's last meal).
+      function tonight(planRow) {
+        var days = planRow && planRow.plan && planRow.plan.days;
+        if (!days || !days.length) return null;
+        var day = days[(new Date().getDay() + 6) % 7] || days[0];
+        var meals = day.meals || [];
+        return meals.filter(function (m) { return m.mealType === 'dinner'; })[0] || meals[meals.length - 1] || null;
       }
 
       function renderSwitcher(ctx) {
@@ -205,7 +222,7 @@
         return { tone: 'accent', pill: 'On track', title: tasks.length + ' open task' + (tasks.length > 1 ? 's' : ''), detail: detail };
       }
 
-      function renderToday(ctx, tasks, toBuy, members) {
+      function renderToday(ctx, tasks, toBuy, members, mealPlan, homeItems) {
         var rows = document.getElementById('today-rows');
         var quick = document.getElementById('quick-status');
         rows.textContent = '';
@@ -216,15 +233,29 @@
           ? { tone: 'accent', pill: toBuy + ' to buy', title: 'Grocery list has ' + toBuy + ' item' + (toBuy > 1 ? 's' : ''), detail: 'Shared with everyone in ' + ctx.name + '.' }
           : { tone: 'ok', pill: 'Clear', title: 'Grocery list is clear', detail: 'Add what you need before the next trip.' };
 
-        rows.appendChild(todayRow({ icon: 'list', tone: t.tone, pill: t.pill, title: t.title, detail: t.detail, action: 'View tasks →', href: '#open-tasks' }));
+        rows.appendChild(todayRow({ icon: 'list', tone: t.tone, pill: t.pill, title: t.title, detail: t.detail, action: 'View tasks →', href: '/core/tasks/index.html' }));
         rows.appendChild(todayRow({ icon: 'cart', tone: g.tone, pill: g.pill, title: g.title, detail: g.detail, action: 'Open list →', href: '/modules/grocery/index.html' }));
-        rows.appendChild(todayRow({ icon: 'leaf', tone: '', pill: 'Not set up', title: 'No meal plan yet', detail: 'Plan this week’s meals with Nutrition Genie.', action: 'Plan meals →', href: '/modules/nutrition/index.html' }));
-        rows.appendChild(todayRow({ icon: 'wrench', tone: '', pill: 'Not set up', title: 'No home maintenance yet', detail: 'Track HVAC filters, gutters, smoke alarms.', action: 'Set up →', href: '/modules/home/index.html' }));
+        var dinner = tonight(mealPlan);
+        rows.appendChild(todayRow(dinner
+          ? { icon: 'leaf', tone: 'ok', pill: 'Planned', title: 'Tonight: ' + dinner.title, detail: 'This week’s meals are planned.', action: 'See the week →', href: '/modules/nutrition/index.html' }
+          : { icon: 'leaf', tone: '', pill: 'Not set up', title: 'No meal plan yet', detail: 'Plan this week’s meals with Nutrition Genie.', action: 'Plan meals →', href: '/modules/nutrition/index.html' }));
+        var home = homeSummary(homeItems || []);
+        rows.appendChild(todayRow(home
+          ? { icon: 'wrench', tone: home.tone, pill: home.pill, title: home.title, detail: home.detail, action: 'Open Home →', href: '/modules/home/index.html' }
+          : { icon: 'wrench', tone: '', pill: 'Not set up', title: 'No home maintenance yet', detail: 'Track HVAC filters, gutters, smoke alarms.', action: 'Set up →', href: '/modules/home/index.html' }));
+        var hp = document.getElementById('home-pill');
+        hp.className = 'gs-pill ' + (home ? home.tone : '');
+        hp.textContent = home ? home.pill : 'Not set up';
 
         quick.appendChild(quickChip({ icon: 'house', title: ctx.name, sub: members + ' member' + (members === 1 ? '' : 's'), pill: null }));
-        quick.appendChild(quickChip({ icon: 'list', title: 'Tasks', sub: tasks.length ? tasks.length + ' open' : 'Nothing open', pill: t.attention ? t.pill : 'Clear', tone: t.attention ? t.tone : 'ok', href: '#open-tasks' }));
+        quick.appendChild(quickChip({ icon: 'list', title: 'Tasks', sub: tasks.length ? tasks.length + ' open' : 'Nothing open', pill: t.attention ? t.pill : 'Clear', tone: t.attention ? t.tone : 'ok', href: '/core/tasks/index.html' }));
         quick.appendChild(quickChip({ icon: 'cart', title: 'Groceries', sub: toBuy ? toBuy + ' to buy' : 'List is clear', pill: toBuy ? String(toBuy) : 'Clear', tone: toBuy ? 'accent' : 'ok', href: '/modules/grocery/index.html' }));
-        quick.appendChild(quickChip({ icon: 'leaf', title: 'Meals', sub: 'Nutrition Genie', pill: 'Not set up', href: '/modules/nutrition/index.html' }));
+        quick.appendChild(quickChip(dinner
+          ? { icon: 'leaf', title: 'Meals', sub: 'Tonight: ' + dinner.title, pill: 'Planned', tone: 'ok', href: '/modules/nutrition/index.html' }
+          : { icon: 'leaf', title: 'Meals', sub: 'Nutrition Genie', pill: 'Not set up', href: '/modules/nutrition/index.html' }));
+        var np = document.getElementById('nutrition-pill');
+        np.className = 'gs-pill ' + (dinner ? 'ok' : '');
+        np.textContent = dinner ? 'Planned' : 'Not set up';
 
         var needs = attentionCount(tasks, toBuy);
         var badge = document.getElementById('today-badge');
@@ -248,7 +279,7 @@
       var NUMBER_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 
       // Rule-based briefing from household data. Each line is one plain sentence.
-      function renderBriefing(tasks, toBuy) {
+      function renderBriefing(tasks, toBuy, mealPlan) {
         var h = new Date().getHours();
         var kicker = document.getElementById('brief-kicker');
         kicker.lastChild.textContent = (h < 12 ? 'Morning' : (h < 18 ? 'Afternoon' : 'Evening')) + ' briefing';
@@ -260,7 +291,9 @@
           lines.push({ tone: 'urgent', text: '“' + t.title + '” is overdue. It was due ' + shortDate(t.due_at) + '.' });
         });
         soon.forEach(function (t) {
-          lines.push({ tone: 'warn', text: '“' + t.title + '” is due ' + new Date(t.due_at).toLocaleDateString(undefined, { weekday: 'long' }) + '.' });
+          var d = new Date(t.due_at), n = new Date();
+          var isToday = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+          lines.push({ tone: 'warn', text: '“' + t.title + '” is due ' + (isToday ? 'today' : d.toLocaleDateString(undefined, { weekday: 'long' })) + '.' });
         });
         if (toBuy.length) {
           var names = toBuy.slice(0, 2).map(function (i) { return i.name; });
@@ -268,7 +301,10 @@
           lines.push({ tone: 'accent', text: toBuy.length + ' item' + (toBuy.length > 1 ? 's are' : ' is') + ' on the grocery list: ' +
             names.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') + '.' });
         }
-        lines.push({ tone: '', text: 'No meals are planned for this week yet.' });
+        var dinner = tonight(mealPlan);
+        lines.push(dinner
+          ? { tone: 'accent', text: 'Tonight: ' + dinner.title + '.' }
+          : { tone: '', text: 'No meals are planned for this week yet.' });
 
         var attention = attentionCount(tasks, toBuy.length);
         document.getElementById('brief-heading').textContent = attention === 0
@@ -292,13 +328,13 @@
           actions.appendChild(a);
         }
         if (overdue.length || soon.length) {
-          action('Review tasks', '#open-tasks', true);
+          action('Review tasks', '/core/tasks/index.html', true);
           if (toBuy.length) action('Open grocery list', '/modules/grocery/index.html', false);
         } else if (toBuy.length) {
           action('Open grocery list', '/modules/grocery/index.html', true);
-          action('Plan meals', '/modules/nutrition/index.html', false);
+          action(dinner ? 'See this week’s meals' : 'Plan meals', '/modules/nutrition/index.html', false);
         } else {
-          action('Plan this week’s meals', '/modules/nutrition/index.html', true);
+          action(dinner ? 'See this week’s meals' : 'Plan this week’s meals', '/modules/nutrition/index.html', true);
         }
 
         document.getElementById('m-attention').textContent = attention;
@@ -311,10 +347,10 @@
         var list = document.getElementById('tasks');
         list.textContent = '';
         if (!rows.length) {
-          list.appendChild(el('li', 'gs-empty', 'No open tasks. Home Genie will add maintenance tasks here once it is set up.'));
+          list.appendChild(el('li', 'gs-empty', 'No open tasks. Home Genie adds maintenance here a week before it’s due.'));
           return;
         }
-        rows.forEach(function (task) {
+        rows.slice(0, 5).forEach(function (task) {
           var li = el('li');
           var state = dueState(task.due_at);
           var tile = el('span', 'gs-tile ' + ({ overdue: 'urgent', soon: 'warn' }[state] || 'accent'));
@@ -327,6 +363,48 @@
           }
           list.appendChild(li);
         });
+        if (rows.length > 5) {
+          var more = el('li', 'gs-empty');
+          var a = el('a', 'gs-item-action', 'See all ' + rows.length + ' tasks →');
+          a.href = '/core/tasks/index.html';
+          more.appendChild(a);
+          list.appendChild(more);
+        }
+      }
+
+      // Home Genie schedule, for the Today row and the module card. Optional:
+      // if it can't load, the dashboard shows "Not set up".
+      async function loadHome(householdId) {
+        var both = await Promise.all([
+          db().from('home_maintenance_items').select('title, next_due, lead_days, asset_id')
+            .eq('household_id', householdId).eq('active', true).order('next_due', { ascending: true }).limit(200),
+          db().from('household_assets').select('id, name, kind').eq('household_id', householdId).eq('active', true)
+        ]);
+        var items = both[0].error ? [] : (both[0].data || []);
+        items.assets = both[1].error ? [] : (both[1].data || []);
+        return items;
+      }
+
+      function homeSummary(items) {
+        if (!items.length) return null;
+        var now = new Date();
+        var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        function daysTo(d) { var p = d.split('-'); return Math.round((new Date(+p[0], +p[1] - 1, +p[2]) - today) / DAY); }
+        var soon = items.filter(function (i) { return daysTo(i.next_due) <= (i.lead_days || 7); }).length;
+        var next = items[0];
+        var assets = items.assets || [];
+        var asset = assets.find(function (a) { return a.id === next.asset_id; });
+        var homes = assets.filter(function (a) { return a.kind === 'place'; }).length, cars = assets.length - homes;
+        var what = assets.length
+          ? [homes ? homes + (homes === 1 ? ' home' : ' homes') : '', cars ? cars + (cars === 1 ? ' vehicle' : ' vehicles') : ''].filter(Boolean).join(' · ')
+          : items.length + ' tracked';
+        var p = next.next_due.split('-');
+        var when = new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        return {
+          tone: soon ? 'warn' : 'ok', pill: soon ? soon + ' due soon' : 'On track',
+          title: 'Upkeep: ' + what,
+          detail: 'Next: ' + next.title + (asset ? ' · ' + asset.name : '') + ' · ' + (daysTo(next.next_due) < 0 ? 'overdue since ' : 'due ') + when
+        };
       }
 
       async function loadTasks(householdId) {
@@ -337,7 +415,7 @@
           .is('completed_at', null)
           .not('status', 'in', '(done,completed,cancelled)')
           .order('due_at', { ascending: true, nullsFirst: false })
-          .limit(5);
+          .limit(100);
         if (result.error) throw result.error;
         return result.data || [];
       }
@@ -350,11 +428,25 @@
         return result.data || [];
       }
 
+      async function loadMealPlan(householdId) {
+        var result = await db().from('household_meal_plans')
+          .select('week_start, plan').eq('household_id', householdId).eq('week_start', mondayOf(new Date())).maybeSingle();
+        // Nutrition is optional on the dashboard: if it can't load, show "Not set up".
+        return result.error ? null : result.data;
+      }
+
       async function countMembers(householdId) {
         var result = await db().from('household_members')
           .select('user_id').eq('household_id', householdId);
         if (result.error) throw result.error;
         return (result.data || []).length;
+      }
+
+      async function refresh(ctx) {
+        var loaded = await Promise.all([loadTasks(ctx.householdId), loadToBuy(ctx.householdId), countMembers(ctx.householdId), loadMealPlan(ctx.householdId), loadHome(ctx.householdId)]);
+        renderBriefing(loaded[0], loaded[1], loaded[3]);
+        renderToday(ctx, loaded[0], loaded[1].length, loaded[2], loaded[3], loaded[4]);
+        renderTasks(loaded[0]);
       }
 
       (async function init() {
@@ -374,10 +466,11 @@
           }
           document.getElementById('household-name').textContent = ctx.name;
           renderSwitcher(ctx);
-          var loaded = await Promise.all([loadTasks(ctx.householdId), loadToBuy(ctx.householdId), countMembers(ctx.householdId)]);
-          renderBriefing(loaded[0], loaded[1]);
-          renderToday(ctx, loaded[0], loaded[1].length, loaded[2]);
-          renderTasks(loaded[0]);
+          await refresh(ctx);
+          // Genie changed tasks or groceries from the floating chat.
+          window.addEventListener('gs:data-changed', function () {
+            refresh(ctx).catch(function (err) { show(err.message || 'Could not refresh the dashboard.', true); });
+          });
         } catch (err) {
           show(err.message || 'Could not load the dashboard.', true);
         }

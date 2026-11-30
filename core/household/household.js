@@ -6,6 +6,13 @@
  *   { householdId, name, role, households: [{ id, name, role }] }
  * or null when the user belongs to no household.
  * The choice is stored per user in public.user_household_context.
+ *
+ * Roles (ADR-026; the database enforces them, these only shape the UI):
+ *   owner      everything, and the only one who manages people
+ *   adult      everything except people, roles and invites
+ *   assistant  tasks, groceries, mark upkeep done; reads homes and meal plans
+ *   GenieSphere.household.canEdit(ctx)   owner or adult
+ *   GenieSphere.household.ROLE_LABELS
  */
 (function () {
   window.GenieSphere = window.GenieSphere || {};
@@ -37,6 +44,10 @@
   }
 
   window.GenieSphere.household = {
+    ROLE_LABELS: { owner: 'Owner', adult: 'Adult', member: 'Adult', assistant: 'Assistant' },
+    canEdit: function (ctx) { return !!ctx && (ctx.role === 'owner' || ctx.role === 'adult' || ctx.role === 'member'); },
+    isOwner: function (ctx) { return !!ctx && ctx.role === 'owner'; },
+
     async current() {
       if (cached) return cached;
       const session = await window.GenieSphere.auth.requireSession();
@@ -63,6 +74,20 @@
                 { onConflict: 'user_id' });
       if (error) throw error;
       cached = null;
+    },
+
+    // People in a household, for member lists and "assign to" pickers.
+    // -> [{ userId, name, email, role }]; name falls back to the email.
+    async members(householdId) {
+      const { data, error } = await window.GenieSphere.getSupabase()
+        .from('household_members')
+        .select('user_id, role, display_name, email, created_at')
+        .eq('household_id', householdId)
+        .order('created_at', { ascending: true });
+      if (error) throw error;
+      return (data || []).map(function (m) {
+        return { userId: m.user_id, name: m.display_name || m.email || 'Member', email: m.email, role: m.role, createdAt: m.created_at };
+      });
     }
   };
 })();

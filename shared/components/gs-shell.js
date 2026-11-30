@@ -6,14 +6,31 @@
  * and mark the page:
  *   <body data-gs-shell="grocery">   (the key of the active nav item)
  *
- * The shell only displays navigation and who is signed in. Pages still guard
- * themselves with GenieSphere.auth.requireSession(). Styles: /shared/css/app.css.
+ * The shell only displays navigation, who is signed in and how many unread
+ * notifications they have. Pages still guard themselves with
+ * GenieSphere.auth.requireSession(). Styles: /shared/css/app.css.
+ *
+ * Every page except Genie's own also gets the floating Genie button
+ * (ADR-023). Genie's scripts load only on the first tap.
  */
 (function () {
   window.GenieSphere = window.GenieSphere || {};
 
+  // Same cache tag as this file, so lazy-loaded scripts stay in step with it.
+  var SELF = document.currentScript;
+  var VERSION = SELF && SELF.src.indexOf('?v=') > -1 ? SELF.src.split('?v=')[1] : '';
+  // What the Genie sheet needs, in load order: [global it defines, file].
+  var GENIE_SCRIPTS = [
+    ['ai', '/core/ai/ai-gateway.js'],
+    ['tasks', '/core/tasks/tasks.js'],
+    ['grocery', '/modules/grocery/grocery-api.js'],
+    ['genie', '/core/genie/genie.js'],
+    ['genieChat', '/core/genie/genie-chat.js']
+  ];
+
   var NAV = [
     { key: 'dashboard', label: 'Dashboard', href: '/core/dashboard/index.html', icon: 'grid' },
+    { key: 'genie', label: 'Genie', href: '/core/genie/index.html', icon: 'sparkle' },
     { key: 'grocery', label: 'Grocery', href: '/modules/grocery/index.html', icon: 'cart' },
     { key: 'nutrition', label: 'Nutrition', href: '/modules/nutrition/index.html', icon: 'leaf' },
     { key: 'home', label: 'Home', href: '/modules/home/index.html', icon: 'house' },
@@ -34,7 +51,12 @@
     wrench: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z',
     calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
     sparkle: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z',
-    check: 'M4 12l5 5L20 6'
+    check: 'M4 12l5 5L20 6',
+    bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',
+    car: 'M5 17h14M5 17v-4l2-5h10l2 5v4M5 17v2h2.5v-2M19 17v2h-2.5v-2M5 13h14M8 15h.01M16 15h.01',
+    shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4',
+    mail: 'M4 6h16v12H4zM4 7l8 6 8-6',
+    camera: 'M4 8h3.5l2-3h5l2 3H20v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z'
   };
 
   var SVG_NS = 'http://www.w3.org/2000/svg';
@@ -80,17 +102,38 @@
     });
     var initial = el('span', { class: 'gs-avatar', 'aria-hidden': 'true', text: '·' });
     var label = el('span', { class: 'gs-account-label', text: 'Account' });
+    var badge = el('span', { class: 'gs-badge', hidden: '' });
     button.appendChild(initial);
+    button.appendChild(badge);
     button.appendChild(label);
 
     var menu = el('div', { id: 'gs-account-menu', class: 'gs-account-menu', hidden: '' });
     var who = el('p', { class: 'gs-account-who', text: 'Checking your session…' });
     menu.appendChild(who);
+    var menuCount = el('span', { class: 'gs-menu-count', hidden: '' });
     ACCOUNT_LINKS.forEach(function (item) {
       var link = el('a', { href: item.href, class: 'gs-menu-item', text: item.label });
       if (item.key === active) link.setAttribute('aria-current', 'page');
+      if (item.key === 'notifications') link.appendChild(menuCount);
       menu.appendChild(link);
     });
+
+    // Unread notifications: a count on the avatar and in the menu. Optional;
+    // any failure just leaves them hidden.
+    function refreshBadge(userId) {
+      var client = window.GenieSphere.getSupabase && window.GenieSphere.getSupabase();
+      if (!client || !userId) return Promise.resolve();
+      return client.from('household_notifications').select('id', { count: 'exact', head: true })
+        .eq('user_id', userId).is('read_at', null)
+        .then(function (res) {
+          var n = res && !res.error ? res.count || 0 : 0;
+          badge.hidden = !n; menuCount.hidden = !n;
+          badge.textContent = n > 9 ? '9+' : String(n);
+          menuCount.textContent = String(n);
+          button.setAttribute('aria-label', button.getAttribute('aria-label').replace(/ \(\d+ unread\)$/, '') + (n ? ' (' + n + ' unread)' : ''));
+        })
+        .catch(function () { /* badge stays hidden */ });
+    }
     var signOut = el('button', { type: 'button', class: 'gs-menu-item', text: 'Sign out', hidden: '' });
     menu.appendChild(signOut);
 
@@ -137,6 +180,8 @@
         label.textContent = email.split('@')[0];
         button.setAttribute('aria-label', 'Account menu for ' + email);
         signOut.hidden = false;
+        window.GenieSphere.shell.refreshBadge = function () { return refreshBadge(session.user.id); };
+        return refreshBadge(session.user.id);
       })
       .catch(function () {
         who.textContent = 'Could not check your session.';
@@ -160,12 +205,48 @@
       el('div', { class: 'gs-topbar-inner' }, [brand, topNav, accountMenu(active)])
     ]);
 
+    // On phones the floating Genie button replaces the Genie tab.
     var bottomNav = el('nav', { class: 'gs-bottomnav', 'aria-label': 'Main' });
-    NAV.forEach(function (item) { bottomNav.appendChild(navLink(item, active)); });
+    NAV.forEach(function (item) { if (item.key !== 'genie') bottomNav.appendChild(navLink(item, active)); });
 
     document.body.insertBefore(header, document.body.firstChild);
     document.body.appendChild(bottomNav);
     document.body.classList.add('gs-has-shell');
+    if (active !== 'genie') genieButton();
+  }
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = src + (VERSION ? '?v=' + VERSION : '');
+      s.onload = resolve;
+      s.onerror = function () { reject(new Error('Genie could not load. Check your connection and try again.')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  var genieLoading = null;
+  function loadGenie() {
+    if (!genieLoading) {
+      genieLoading = GENIE_SCRIPTS.reduce(function (chain, dep) {
+        return chain.then(function () { return window.GenieSphere[dep[0]] ? null : loadScript(dep[1]); });
+      }, Promise.resolve());
+      genieLoading.catch(function () { genieLoading = null; });
+    }
+    return genieLoading;
+  }
+
+  function genieButton() {
+    var button = el('button', { type: 'button', class: 'gs-genie-fab', 'aria-label': 'Ask Genie', 'aria-haspopup': 'dialog' }, [icon('sparkle')]);
+    button.addEventListener('click', function () {
+      button.setAttribute('aria-busy', 'true');
+      loadGenie()
+        .then(function () { window.GenieSphere.genieChat.openSheet(); })
+        .catch(function (err) { window.alert(err.message); })
+        .then(function () { button.removeAttribute('aria-busy'); });
+    });
+    document.body.appendChild(button);
+    document.body.classList.add('gs-has-genie-fab');
   }
 
   window.GenieSphere.shell = { mount: mount, nav: NAV, icon: icon, fillIcons: fillIcons };
