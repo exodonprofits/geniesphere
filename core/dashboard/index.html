@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Dashboard · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261112a" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261130a" />
 </head>
 <body data-gs-shell="dashboard">
   <main class="gs-shell">
@@ -80,6 +80,12 @@
         <p class="gs-module-desc">Maintenance that turns into tasks, plus inventory and warranty dates.</p>
         <span class="gs-module-cta">Open Home →</span>
       </a>
+      <a class="gs-module" href="/modules/benefits/index.html">
+        <span class="gs-module-top"><span class="gs-tile accent" data-gs-icon="card"></span><span id="benefits-pill" class="gs-pill">Private</span></span>
+        <h3 class="gs-module-name">Benefits &amp; Memberships</h3>
+        <p class="gs-module-desc">Card credits, renewals and what you actually saved. Private to you, not the household.</p>
+        <span class="gs-module-cta">Open Benefits →</span>
+      </a>
     </section>
 
     <h2 id="open-tasks" class="gs-section-label">Open household tasks</h2>
@@ -89,11 +95,11 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261112a"></script>
-  <script src="/shared/js/gs-client.js?v=20261112a"></script>
-  <script src="/shared/js/gs-auth.js?v=20261112a"></script>
-  <script src="/shared/components/gs-shell.js?v=20261112a"></script>
-  <script src="/core/household/household.js?v=20261112a"></script>
+  <script src="/shared/js/app-config.js?v=20261130a"></script>
+  <script src="/shared/js/gs-client.js?v=20261130a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261130a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261130a"></script>
+  <script src="/core/household/household.js?v=20261130a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -442,11 +448,23 @@
         return (result.data || []).length;
       }
 
+      // Benefits are owner-private (ADR-027): RLS returns only your own cards.
+      // Optional: if it can't load, the tile just says "Private".
+      async function loadBenefitsPill() {
+        var res = await db().from('benefits_user_cards').select('id').is('archived_at', null);
+        var pill = document.getElementById('benefits-pill');
+        if (res.error || !pill) return;
+        var n = (res.data || []).length;
+        pill.textContent = n ? n + (n === 1 ? ' card · private' : ' cards · private') : 'Not set up';
+        pill.classList.toggle('accent', n > 0);
+      }
+
       async function refresh(ctx) {
         var loaded = await Promise.all([loadTasks(ctx.householdId), loadToBuy(ctx.householdId), countMembers(ctx.householdId), loadMealPlan(ctx.householdId), loadHome(ctx.householdId)]);
         renderBriefing(loaded[0], loaded[1], loaded[3]);
         renderToday(ctx, loaded[0], loaded[1].length, loaded[2], loaded[3], loaded[4]);
         renderTasks(loaded[0]);
+        loadBenefitsPill().catch(function () {});
       }
 
       (async function init() {

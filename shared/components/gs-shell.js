@@ -34,6 +34,8 @@
     { key: 'grocery', label: 'Grocery', href: '/modules/grocery/index.html', icon: 'cart' },
     { key: 'nutrition', label: 'Nutrition', href: '/modules/nutrition/index.html', icon: 'leaf' },
     { key: 'home', label: 'Home', href: '/modules/home/index.html', icon: 'house' },
+    // Desktop only: the phone bar keeps 5 tabs; on phones Benefits opens from the dashboard tile.
+    { key: 'benefits', label: 'Benefits', href: '/modules/benefits/index.html', icon: 'card', phone: false },
     { key: 'tasks', label: 'Tasks', href: '/core/tasks/index.html', icon: 'list' }
   ];
 
@@ -56,7 +58,8 @@
     car: 'M5 17h14M5 17v-4l2-5h10l2 5v4M5 17v2h2.5v-2M19 17v2h-2.5v-2M5 13h14M8 15h.01M16 15h.01',
     shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4',
     mail: 'M4 6h16v12H4zM4 7l8 6 8-6',
-    camera: 'M4 8h3.5l2-3h5l2 3H20v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z'
+    camera: 'M4 8h3.5l2-3h5l2 3H20v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
+    card: 'M3 6h18v12H3zM3 10h18M7 15h4'
   };
 
   var SVG_NS = 'http://www.w3.org/2000/svg';
@@ -207,7 +210,7 @@
 
     // On phones the floating Genie button replaces the Genie tab.
     var bottomNav = el('nav', { class: 'gs-bottomnav', 'aria-label': 'Main' });
-    NAV.forEach(function (item) { if (item.key !== 'genie') bottomNav.appendChild(navLink(item, active)); });
+    NAV.forEach(function (item) { if (item.key !== 'genie' && item.phone !== false) bottomNav.appendChild(navLink(item, active)); });
 
     document.body.insertBefore(header, document.body.firstChild);
     document.body.appendChild(bottomNav);

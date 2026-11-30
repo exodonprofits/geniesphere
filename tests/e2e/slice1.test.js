@@ -293,7 +293,7 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
     ['/core/dashboard/index.html', 'Dashboard'], ['/modules/grocery/index.html', 'Grocery'],
     ['/modules/nutrition/index.html', 'Nutrition'], ['/modules/home/index.html', 'Home'],
     ['/core/tasks/index.html', 'Tasks'], ['/core/genie/index.html', 'Genie'], ['/core/notifications/index.html', null],
-    ['/core/settings/index.html', null]
+    ['/core/settings/index.html', null], ['/modules/benefits/index.html', 'Benefits']
   ];
   for (const [url, activeLabel] of shellPages) {
     await page.goto(BASE + url);
@@ -302,7 +302,7 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
     const active = await page.$$eval('.gs-topnav [aria-current="page"]', els => els.map(e => e.textContent));
     assert.deepStrictEqual(active, activeLabel ? [activeLabel] : [], 'active nav on ' + url);
   }
-  step('shell mounts on all 8 Core/module pages with the right active item');
+  step('shell mounts on all 9 Core/module pages with the right active item');
 
   await page.goto(BASE + '/core/dashboard/index.html');
   await page.waitForFunction(() => document.querySelector('.gs-avatar').textContent === 'J');
@@ -481,6 +481,112 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   step('owner: change a member to assistant; invite as assistant');
 
 
+  // Benefits & Memberships (ADR-027): owner-private, verified terms, append-only usage.
+  // Dec 27: monthly and quarterly credits end in 4 days.
+  await page.clock.setFixedTime(new Date(2026, 11, 27, 12, 0, 0));
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(BASE + '/modules/benefits/index.html');
+  await page.waitForFunction(() => document.querySelectorAll('#ac-product option').length === 3);
+  assert.strictEqual(await page.isVisible('#summary'), false, 'no summary before any card');
+  assert.match(await page.textContent('.gs-bn-private'), /Private to you/);
+  await page.fill('#ac-nickname', '4111 1111 1111 1111');
+  await page.click('#ac-btn');
+  await page.waitForFunction(() => /card or account number/.test(document.querySelector('#status').textContent));
+  await page.selectOption('#ac-product', 'p-amex');
+  await page.fill('#ac-nickname', 'Platinum');
+  await page.fill('#ac-fee', '895');
+  await page.fill('#ac-opened', '2025-03-15');
+  await page.click('#ac-btn');
+  await page.waitForSelector('.gs-bn-card');
+  const benefitText = (title) => page.$$eval('.gs-bn-benefit', (lis, t) =>
+    (lis.find(li => li.querySelector('.gs-task-title').textContent === t) || {}).textContent || '', title);
+  assert.match(await benefitText('Uber Cash'), /Used \$0\.00 of \$15\.00\$15\.00 left.*ends Dec 31, 2026.*Verified/);
+  assert.match(await benefitText('Walmart+ credit'), /Enter the amount you get/);
+  assert.match(await benefitText('Mystery credit'), /Terms not confirmed.*Unverified/);
+  assert.match(await benefitText('Resy credit'), /Enrollment required/);
+  assert.match(await page.textContent('#attention'), /\$15\.00 of Uber Cash on Platinum ends Dec 31, 2026/);
+  assert.match(await page.textContent('#attention'), /Check whether Resy credit on Platinum needs enrollment/);
+  const db0 = await page.evaluate(() => window.__fakeDb.load());
+  assert.ok(db0.benefits_user_cards.every(c => c.owner_user_id === 'u1') && db0.benefits_periods.length === 3, 'periods only for known terms: ' + db0.benefits_periods.map(p => p.benefit_key));
+  assert.strictEqual(db0.household_tasks.filter(t => /Uber|Resy|Platinum/.test(t.title)).length, 0, 'no household tasks from benefits');
+  step('Benefits: card number refused; Platinum added; verified terms tracked, unverified and unknown amounts not; nothing in household tasks');
+
+  const row = (title) => page.locator('.gs-bn-benefit', { has: page.locator('.gs-task-title', { hasText: new RegExp('^' + title + '$') }) });
+  const logCredit = async (title, amount, pending) => {
+    await row(title).locator('button', { hasText: 'Log credit' }).click();
+    await row(title).locator('form input[inputmode="decimal"]').first().fill(amount);
+    if (pending) await row(title).locator('form input[type="checkbox"]').check();
+    await row(title).locator('form button[type="submit"]').click();
+  };
+  await logCredit('Uber Cash', '5', false);
+  await page.waitForFunction(() => /\$10\.00 left/.test(document.querySelector('.gs-bn-card').textContent));
+  await logCredit('Uber Cash', '4', true);
+  await page.waitForFunction(() => /\$4\.00 pending/.test(document.querySelector('.gs-bn-card').textContent));
+  assert.match(await benefitText('Uber Cash'), /\$10\.00 left/, 'pending does not reduce the confirmed balance');
+  await logCredit('Uber Cash', '20', false);
+  await page.waitForFunction(() => /more than/.test(document.querySelector('#status').textContent));
+  assert.match(await benefitText('Uber Cash'), /\$10\.00 left/, 'over-cap entry rejected');
+  await row('Uber Cash').locator('button', { hasText: 'Log credit' }).click();   // close the rejected form
+  await row('Uber Cash').locator('button', { hasText: /^History/ }).click();
+  await row('Uber Cash').locator('button', { hasText: 'Confirm' }).click();
+  await page.waitForFunction(() => /\$6\.00 left/.test(document.querySelector('.gs-bn-card').textContent));
+  page.once('dialog', d => d.accept('5.00'));
+  await row('Uber Cash').locator('.gs-bn-entry', { hasText: '$5.00' }).locator('button', { hasText: 'Reverse' }).click();
+  await page.waitForFunction(() => /\$11\.00 left/.test(document.querySelector('.gs-bn-card').textContent));
+  step('Benefits: $5 confirmed leaves $10; pending $4 not counted; over-cap rejected; confirming counts it; reversal restores');
+
+  await row('Walmart\\+ credit').locator('button', { hasText: 'Details' }).click();
+  await row('Walmart\\+ credit').locator('form input[inputmode="decimal"]').fill('13.95');
+  await row('Walmart\\+ credit').locator('form button', { hasText: 'Save amount' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.gs-bn-benefit')].some(li => /Walmart/.test(li.textContent) && /Used \$0\.00 of \$13\.95/.test(li.textContent)));
+  assert.match(await benefitText('Walmart+ credit'), /Your amount/);
+  const stats = await page.textContent('#summary');
+  assert.match(stats, /Annual fees\$895\.00/);
+  assert.match(stats, /Saved\$4\.00/);
+  assert.match(stats, /Net value−\$891\.00/);
+  await page.click('#window [data-window="calendar_year"]');
+  await page.waitForFunction(() => /this calendar year/.test(document.querySelector('#summary').textContent));
+  await page.click('#window [data-window="card_year"]');
+  await page.screenshot({ path: path.join(OUT, 'benefits-desktop.png'), fullPage: true });
+  step('Benefits: your own amount for Walmart+ starts tracking; fees, saved and net value per card year');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.waitForSelector('.gs-bn-card');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390), 'no horizontal overflow on phones');
+  assert.strictEqual(await page.$$eval('.gs-bottomnav a', els => els.length), 5, 'phone bar still 5 tabs');
+  await page.screenshot({ path: path.join(OUT, 'benefits-mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(BASE + '/core/dashboard/index.html');
+  await page.waitForFunction(() => document.querySelector('#benefits-pill').textContent === '1 card · private');
+  step('Benefits: phone layout fits, bottom bar unchanged; dashboard tile counts only your cards');
+
+  // Another adult in the same household sees none of it.
+  await page.evaluate(() => {
+    const d = window.__fakeDb.load();
+    d.users.push({ id: 'u9', email: 'spouse@example.com', password: 'pw' });
+    d.household_members.push({ household_id: 'h1', user_id: 'u9', role: 'adult', email: 'spouse@example.com', display_name: 'Spouse', created_at: '2026-10-02T00:00:00Z' });
+    d.session = { user: { id: 'u9', email: 'spouse@example.com' } };
+    window.__fakeDb.save(d);
+  });
+  await page.goto(BASE + '/modules/benefits/index.html');
+  await page.waitForFunction(() => document.querySelectorAll('#ac-product option').length === 3);
+  assert.strictEqual(await page.$$eval('.gs-bn-card', els => els.length), 0, 'spouse sees no cards');
+  assert.strictEqual(await page.isVisible('#attention'), false, 'spouse sees no reminders');
+  await page.goto(BASE + '/core/dashboard/index.html');
+  await page.waitForFunction(() => document.querySelector('#benefits-pill').textContent === 'Not set up');
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.session = { user: { id: 'u1', email: 'jimmy@example.com' } }; window.__fakeDb.save(d); });
+  await page.goto(BASE + '/modules/benefits/index.html');
+  await page.waitForSelector('.gs-bn-card');
+  page.once('dialog', d => d.accept());
+  await page.click('.gs-bn-card .gs-asset-tools button:has-text("Archive")');
+  await page.waitForSelector('#archived:not([hidden])');
+  assert.strictEqual(await page.$$eval('.gs-bn-card', els => els.length), 0);
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().benefits_usage.length), 3, 'archived card keeps its history');
+  await page.click('#archived-list button:has-text("Restore")');
+  await page.waitForSelector('.gs-bn-card');
+  step('Benefits: an unshared adult in the household sees no cards or reminders; archive keeps history and restores');
+
   // 9. Sign out from the shell
   await page.click('.gs-account-btn');
   await page.click('#gs-account-menu button:has-text("Sign out")');
@@ -488,11 +594,11 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.goto(BASE + '/modules/grocery/index.html');
   await page.waitForURL(/\/core\/auth\/login\.html\?next=%2Fmodules%2Fgrocery%2Findex\.html/);
   step('sign out → login; grocery requires a session');
-  for (const url of ['/core/tasks/index.html', '/modules/home/index.html']) {
+  for (const url of ['/core/tasks/index.html', '/modules/home/index.html', '/modules/benefits/index.html']) {
     await page.goto(BASE + url);
     await page.waitForURL(/\/core\/auth\/login\.html\?next=/);
   }
-  step('Tasks and Home require a session');
+  step('Tasks, Home and Benefits require a session');
 
   assert.deepStrictEqual(errors, [], 'console errors: ' + errors.join(' | '));
   step('no console errors');

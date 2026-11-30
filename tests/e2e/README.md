@@ -13,3 +13,10 @@ NODE_PATH=$(npm root -g) node tests/e2e/slice1.test.js
 
 Needs Node with the `playwright` package. Set `PW_CHROMIUM` to a Chromium
 binary if Playwright cannot find one, and `E2E_OUT` for screenshot output.
+
+## Other checks
+
+```bash
+node tests/unit/benefits-rules.test.js   # Benefits engine: periods, balances, value, reminders
+tests/db/run.sh                          # 0013/0014 + RLS on a throwaway local Postgres 16 (as user postgres)
+```
