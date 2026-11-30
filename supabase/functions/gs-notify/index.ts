@@ -11,6 +11,10 @@
 //     POST { action: "test_digest", householdId } emails them this week's
 //     summary now (at most every 10 minutes). Doubles as an email check.
 //
+// Once a day from 8 AM Chicago time it also adds each Benefits card owner's
+// own in-app reminders (credits ending soon, renewals) as notifications for
+// that owner only (ADR-027 addendum). Never emailed; nobody else sees them.
+//
 // Emails respect notification_prefs (missing row = on). The weekly summary
 // covers tasks overdue or due in the next 7 days that are assigned to the
 // member or to nobody; with nothing to report, Sunday sends nothing.
@@ -21,6 +25,10 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { assignedEmail, digestEmail, sendEmail, siteUrlFrom, type DigestTask } from "../_shared/email.ts";
+// Same rules file as the Benefits page (identical copy, checked by a unit test).
+import "../_shared/benefits-rules.js";
+// deno-lint-ignore no-explicit-any
+const BR: any = (globalThis as any).GenieSphere.benefitsRules;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -175,6 +183,69 @@ async function sendDigests(admin: Admin, siteUrl: string, today: string) {
   return counts;
 }
 
+// Benefits reminders as private notifications (ADR-027 addendum). Each owner's
+// cards are read with the service role, but every row written carries that
+// owner's user_id, and notification RLS shows a row only to its user_id.
+// Only "expiring" and "renewal" reminders become notifications; "set up"
+// prompts stay on the Benefits page. The ref makes each reminder one row
+// forever, so repeated runs add nothing.
+async function benefitReminders(admin: Admin, today: string) {
+  const counts = { owners: 0, added: 0, failed: 0 };
+  const { data: cards, error } = await admin.from("benefits_user_cards")
+    .select("id, owner_user_id, household_id, product_id, nickname, renewal_date, opened_on, archived_at")
+    .is("archived_at", null).limit(2000);
+  if (error) throw new Error(error.message);
+  if (!cards || !cards.length) return counts;
+  const owners = [...new Set(cards.map((c) => c.owner_user_id as string))];
+  const { data: versions } = await admin.from("benefits_catalog_versions")
+    .select("id, product_id, benefit_key, version, effective_from, effective_to, title, kind, cap_cents, cadence, enrollment_required, eligibility, verification");
+  for (const owner of owners) {
+    try {
+      const mine = cards.filter((c) => c.owner_user_id === owner);
+      const ids = mine.map((c) => c.id);
+      const [rows, enrollments, periods] = await Promise.all([
+        admin.from("benefits_card_benefits").select("id, card_id, benefit_key, catalog_version_id, title, kind, cap_cents, cadence, active").in("card_id", ids),
+        admin.from("benefits_enrollments").select("card_id, benefit_key, state, reminders_off").in("card_id", ids),
+        admin.from("benefits_periods").select("id, card_id, benefit_key, period_start, period_end, allowance_cents, eligibility").in("card_id", ids),
+      ]);
+      const periodIds = (periods.data || []).map((p) => p.id);
+      const usage = periodIds.length
+        ? await admin.from("benefits_usage").select("id, period_id, entry, reversal_of, credited_cents, status").in("period_id", periodIds)
+        : { data: [] };
+      const data = { versions: versions || [], rows: rows.data || [], enrollments: enrollments.data || [], periods: periods.data || [], usage: usage.data || [] };
+      const due = BR.reminders(BR.reminderItems(data, mine, today), mine, today)
+        .filter((r: { type: string }) => r.type === "expiring" || r.type === "renewal");
+      if (!due.length) continue;
+      counts.owners++;
+      // A household is required on a notification; the owner's own membership.
+      const { data: m } = await admin.from("household_members").select("household_id").eq("user_id", owner).limit(1).maybeSingle();
+      for (const r of due) {
+        const card = mine.find((c) => c.nickname === r.card);
+        const household = (card && card.household_id) || (m && m.household_id);
+        if (!household) continue;
+        const when = new Date(r.due + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+        const note = r.type === "expiring"
+          ? { title: `${r.title} ends ${r.daysLeft === 0 ? "today" : r.daysLeft === 1 ? "tomorrow" : "in " + r.daysLeft + " days"}`,
+              body: `${BR.formatMoney(r.remaining)} left on ${r.card}. Last day ${when}.`,
+              ref: `benefits:${card ? card.id : r.card}:${r.key}:${r.due}` }
+          : { title: `${r.card} renews ${when}`, body: "Worth keeping? Compare what you saved with the annual fee.",
+              ref: `benefits:renewal:${card ? card.id : r.card}:${r.due}` };
+        const { error: e } = await admin.from("household_notifications").insert({
+          household_id: household, user_id: owner, source_module: "benefits", kind: "benefit_reminder",
+          title: note.title.slice(0, 120), body: note.body.slice(0, 400), link: "/modules/benefits/index.html",
+          ref: note.ref, email_status: "skipped",
+        });
+        if (!e) counts.added++;
+        else if (e.code !== "23505") { counts.failed++; console.error("[gs-notify] benefits:", e.message.slice(0, 200)); }
+      }
+    } catch (e) {
+      counts.failed++;
+      console.error("[gs-notify] benefits:", String(e).slice(0, 300));
+    }
+  }
+  return counts;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
@@ -192,10 +263,16 @@ Deno.serve(async (req) => {
     const siteUrl = Deno.env.get("SITE_URL") || "https://geniesphere.com";
     const pending = await sendPending(admin, siteUrl);
     const digests = now.weekday === "Sun" && now.hour >= 17 ? await sendDigests(admin, siteUrl, now.day) : null;
-    if (pending.sent || pending.failed || pending.skipped || digests) {
-      console.log("[gs-notify] cron", JSON.stringify({ pending, digests }));
+    // 8 AM hour, Chicago: the refs make repeats within the hour no-ops.
+    let benefits = null;
+    if (now.hour === 8) {
+      try { benefits = await benefitReminders(admin, now.day); }
+      catch (e) { console.error("[gs-notify] benefits:", String(e).slice(0, 300)); }
     }
-    return json({ ok: true, pending, digests });
+    if (pending.sent || pending.failed || pending.skipped || digests || (benefits && (benefits.added || benefits.failed))) {
+      console.log("[gs-notify] cron", JSON.stringify({ pending, digests, benefits }));
+    }
+    return json({ ok: true, pending, digests, benefits });
   }
 
   // A member asks for this week's summary now.

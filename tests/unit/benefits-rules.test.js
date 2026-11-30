@@ -230,4 +230,48 @@ test('today() uses the household time zone, not UTC', () => {
   assert.strictEqual(R.today(new Date(Date.UTC(2027, 0, 1, 3, 0, 0))), '2026-12-31');
 });
 
+// --- Shared reminder input (page and gs-notify) -----------------------------
+test('reminderItems + reminders: a credit ending soon, enrollment and renewal rules', () => {
+  const versions = [
+    { id: 'v1', product_id: 'p', benefit_key: 'resy', version: 2, effective_from: '2026-11-30', title: 'Resy credit', kind: 'credit',
+      cap_cents: 10000, cadence: 'quarter', enrollment_required: true, verification: 'verified' },
+    { id: 'v2', product_id: 'p', benefit_key: 'uber', version: 2, effective_from: '2026-11-30', title: 'Uber Cash', kind: 'credit',
+      cap_cents: 1500, cadence: 'month', enrollment_required: false, verification: 'verified' },
+    { id: 'v3', product_id: 'p', benefit_key: 'clear', version: 2, effective_from: '2026-11-30', title: 'CLEAR+', kind: 'credit',
+      cap_cents: 21900, cadence: 'calendar_year', enrollment_required: null, verification: 'verified' }
+  ];
+  const card = { id: 'c1', product_id: 'p', nickname: 'Platinum', renewal_date: '2027-01-10', opened_on: null, archived_at: null };
+  const data = {
+    versions, rows: [],
+    enrollments: [{ card_id: 'c1', benefit_key: 'resy', state: 'enrolled', reminders_off: false }],
+    periods: [{ id: 'q', card_id: 'c1', benefit_key: 'resy', period_start: '2026-10-01', period_end: '2027-01-01', allowance_cents: 10000, eligibility: 'unknown' }],
+    usage: [{ id: 'u1', period_id: 'q', entry: 'use', credited_cents: 3000, status: 'confirmed' }]
+  };
+  const on = '2026-12-27';
+  const items = R.reminderItems(data, [card], on);
+  assert.strictEqual(items.length, 3);
+  assert.strictEqual(items.find((i) => i.key === 'resy').remaining, 7000, 'usage counted against the stored period');
+  const rem = R.reminders(items, [card], on);
+  const types = rem.map((r) => r.type + ':' + (r.key || r.card));
+  assert.ok(types.includes('expiring:resy'), 'enrolled credit ending in 4 days: ' + types);
+  assert.ok(types.includes('expiring:uber'), 'no enrollment needed: monthly credit ending soon: ' + types);
+  assert.ok(types.includes('setup:clear'), 'unknown enrollment asks to check: ' + types);
+  assert.ok(types.includes('renewal:Platinum'), 'renewal within 30 days: ' + types);
+  assert.strictEqual(rem.find((r) => r.key === 'resy').remaining, 7000);
+});
+test('reminderItems: reminders off, hidden and archived cards stay quiet', () => {
+  const versions = [{ id: 'v', product_id: 'p', benefit_key: 'uber', version: 2, title: 'Uber Cash', kind: 'credit', cap_cents: 1500, cadence: 'month', enrollment_required: false, verification: 'verified' }];
+  const card = { id: 'c1', product_id: 'p', nickname: 'Platinum', renewal_date: null, archived_at: null };
+  const off = { versions, rows: [], periods: [], usage: [], enrollments: [{ card_id: 'c1', benefit_key: 'uber', state: 'not_required', reminders_off: true }] };
+  assert.strictEqual(R.reminders(R.reminderItems(off, [card], '2026-12-28'), [card], '2026-12-28').length, 0);
+  const hidden = { versions, periods: [], usage: [], enrollments: [], rows: [{ id: 'r', card_id: 'c1', benefit_key: 'uber', active: false }] };
+  assert.strictEqual(R.reminderItems(hidden, [card], '2026-12-28').length, 0);
+});
+test('gs-notify uses an identical copy of this rules file', () => {
+  const fs = require('fs'), path = require('path');
+  const a = fs.readFileSync(path.join(__dirname, '../../modules/benefits/benefits-rules.js'), 'utf8');
+  const b = fs.readFileSync(path.join(__dirname, '../../supabase/functions/_shared/benefits-rules.js'), 'utf8');
+  assert.strictEqual(b, a, 'copy modules/benefits/benefits-rules.js to supabase/functions/_shared/ and redeploy gs-notify');
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

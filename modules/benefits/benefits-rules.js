@@ -11,7 +11,9 @@
  * guessed. Time zone: dates are the household's local date
  * (America/Chicago) until an issuer's own time zone is verified.
  *
- * Browser: window.GenieSphere.benefitsRules. Node: module.exports.
+ * Browser: window.GenieSphere.benefitsRules. Node: module.exports. Deno (gs-notify):
+ * globalThis.GenieSphere.benefitsRules, from the identical copy in
+ * supabase/functions/_shared/benefits-rules.js (a unit test keeps them equal).
  */
 (function (root) {
   'use strict';
@@ -236,6 +238,40 @@
   }
 
   /**
+   * The reminder input for reminders(): one item per visible benefit of each
+   * given card, for its current period. data: {versions, rows, enrollments,
+   * periods, usage} as loaded for one owner. Shared by the Benefits page and
+   * the gs-notify server job so both remind about exactly the same things.
+   */
+  function reminderItems(data, cards, on) {
+    var items = [];
+    (cards || []).forEach(function (card) {
+      var anchor = card.opened_on || card.renewal_date;
+      effectiveBenefits(card, data.versions, data.rows, on).forEach(function (b) {
+        if (b.hidden) return;
+        var calc = b.cadence ? periodFor(b.cadence, on, anchor) : null;
+        var row = null;
+        if (calc && !calc.setup) {
+          row = (data.periods || []).filter(function (x) {
+            return x.card_id === card.id && x.benefit_key === b.key && x.period_start === calc.start;
+          })[0] || null;
+        }
+        var e = (data.enrollments || []).filter(function (x) { return x.card_id === card.id && x.benefit_key === b.key; })[0] || null;
+        var bal = row ? balance(row.allowance_cents, (data.usage || []).filter(function (u) { return u.period_id === row.id; })) : null;
+        items.push({
+          key: b.key, title: b.title, card: card.nickname, cardId: card.id, kind: b.kind, cadence: b.cadence,
+          period: calc, allowance: row ? row.allowance_cents : b.cap,
+          remaining: bal ? bal.remaining : b.cap,
+          enrollment: e ? e.state : 'unknown', enrollmentRequired: b.enrollmentRequired,
+          remindersOff: !!(e && e.reminders_off), archived: !!card.archived_at,
+          eligibility: row ? row.eligibility : 'unknown'
+        });
+      });
+    });
+    return items;
+  }
+
+  /**
    * The catalog version of a benefit in effect on a date: effective_from on or
    * before it (or open), effective_to after it (exclusive, or open); the
    * highest version wins. Null if none applies.
@@ -317,7 +353,7 @@
     parse: parse, isDate: isDate, isLeap: isLeap, daysInMonth: daysInMonth, addDays: addDays,
     daysBetween: daysBetween, today: today, anniversaryIn: anniversaryIn, periodFor: periodFor,
     nextPeriod: nextPeriod, lastDay: lastDay, balance: balance, realized: realized,
-    reportWindow: reportWindow, netValue: netValue, reminders: reminders, currentVersion: currentVersion, effectiveBenefits: effectiveBenefits,
+    reportWindow: reportWindow, netValue: netValue, reminders: reminders, reminderItems: reminderItems, currentVersion: currentVersion, effectiveBenefits: effectiveBenefits,
     formatMoney: formatMoney, parseMoney: parseMoney
   };
 
@@ -326,4 +362,4 @@
     root.GenieSphere = root.GenieSphere || {};
     root.GenieSphere.benefitsRules = api;
   }
-})(typeof window !== 'undefined' ? window : null);
+})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
