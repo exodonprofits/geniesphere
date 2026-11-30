@@ -23,7 +23,7 @@ This file is the source of truth for production/canonical pages during the 0.1 r
 | Meal photo (module component) | `/modules/nutrition/meal-photo.js` | `GenieSphere.mealPhoto.mount/shrink/estimate`; "Snap a meal" card on the Nutrition page: full-screen plate scanner (live camera, guide frame, crop to the frame) or a photo file → JPEG ≤768 px → `nutrition.photo_estimate`; calorie ranges, macros, household allergen flags, per-item portion scaling; nothing stored (ADR-025) |
 | Grocery interface (module API) | `/modules/grocery/grocery-api.js` | `GenieSphere.grocery.activeListId`, `addItems` (skips items already on the list) |
 | Household context (service) | `/core/household/household.js` | current household from `user_household_context`, else first membership by name; `members(householdId)`; roles `ROLE_LABELS`, `canEdit(ctx)` (owner/adult), `isOwner(ctx)` (ADR-026, UI only; the database enforces) |
-| Notifications (service) | `/core/notifications/notifications.js` → Edge Function `gs-notify` | `GenieSphere.notifications.list/unreadCount/markRead/markAllRead/prefs/savePrefs/sendTestDigest`; tables `household_notifications` (read + `read_at` only), `notification_prefs` (0010). `gs-notify` also runs from pg_cron every 5 min: assigned-to-you emails, Sunday 5 PM summary |
+| Notifications (service) | `/core/notifications/notifications.js` → Edge Function `gs-notify` | `GenieSphere.notifications.list/unreadCount/markRead/markAllRead/prefs/savePrefs/sendTestDigest`; tables `household_notifications` (read + `read_at` only), `notification_prefs` (0010). `gs-notify` also runs from pg_cron every 5 min: assigned-to-you emails, Sunday 5 PM summary, and from 8 AM Chicago each Benefits owner's own in-app benefit reminders (ADR-027 addendum; uses `_shared/benefits-rules.js`) |
 | Genie (service) | `/core/genie/genie.js` | `GenieSphere.genie.briefing/ask/apply/ACTIONS/memberName`; `apply` uses `GS.tasks` and `GS.grocery` with the signed-in person's permissions |
 | Tasks (service) | `/core/tasks/tasks.js` | `GenieSphere.tasks.listOpen/listDone/add/complete/reopen/assign/remove/bucket` on `household_tasks` (`source_module`, `source_ref`, 0009) |
 | Benefits (module service) | `/modules/benefits/benefits-api.js`, `/modules/benefits/benefits-rules.js` | `GenieSphere.benefits.load/addCard/updateCard/archiveCard/restoreCard/saveBenefit/setBenefitActive/setEligibility/setEnrollment/ensurePeriods/logUse/reverse/confirm/cancel`; `GenieSphere.benefitsRules` (pure: periods, balances, value, reminders, catalog versions); tables `benefits_*` (0013, RLS owner-only) |
@@ -43,7 +43,7 @@ This file is the source of truth for production/canonical pages during the 0.1 r
 
 ## Cache busting
 
-Canonical pages load `app.css` and every local script (`/core`, `/modules`, `/shared/js`, `/shared/components`) with one `?v=YYYYMMDDx` tag (currently `20261130b`). Change it on all pages whenever a CSS or JS file changes: browsers that cached a file before `.htaccess` sent `no-cache` keep using the old copy otherwise (seen live: `GS.household.members is not a function`).
+Canonical pages load `app.css` and every local script (`/core`, `/modules`, `/shared/js`, `/shared/components`) with one `?v=YYYYMMDDx` tag (currently `20261130c`). Change it on all pages whenever a CSS or JS file changes: browsers that cached a file before `.htaccess` sent `no-cache` keep using the old copy otherwise (seen live: `GS.household.members is not a function`).
 
 ## Legacy migration rule
 

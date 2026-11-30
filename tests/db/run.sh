@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs migrations 0013-0016 and their RLS/guard tests on a throwaway local Postgres.
+# Runs migrations 0013-0017 and their RLS/guard tests on a throwaway local Postgres.
 # Usage: tests/db/run.sh   (needs Postgres 16 binaries; runs as user postgres)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -19,5 +19,6 @@ psql_run -f "$repo/supabase/migrations/0013_benefits.sql" 2>&1 | { grep -v "does
 psql_run -f "$repo/supabase/migrations/0014_benefits_catalog_verified_2026_11.sql"
 psql_run -f "$repo/supabase/migrations/0015_benefits_guard_search_path.sql"
 psql_run -f "$repo/supabase/migrations/0016_geniesphere_members_only.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
+psql_run -f "$repo/supabase/migrations/0017_benefits_catalog_enrollment_2026_11.sql"
 psql_run -o /dev/null -f "$here/benefits_rls.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
 echo "benefits DB tests: PASS"

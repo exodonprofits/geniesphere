@@ -136,24 +136,7 @@
   }
 
   function reminderItems(cards) {
-    var items = [];
-    cards.forEach(function (card) {
-      benefitsOf(card).forEach(function (b) {
-        if (b.hidden) return;
-        var cur = currentPeriod(card, b);
-        var e = enrollment(card, b.key);
-        var bal = cur.row ? R.balance(cur.row.allowance_cents, usageFor(cur.row.id)) : null;
-        items.push({
-          key: b.key, title: b.title, card: card.nickname, cardId: card.id, kind: b.kind, cadence: b.cadence,
-          period: cur.calc, allowance: cur.row ? cur.row.allowance_cents : b.cap,
-          remaining: bal ? bal.remaining : b.cap,
-          enrollment: e ? e.state : 'unknown', enrollmentRequired: b.enrollmentRequired,
-          remindersOff: !!(e && e.reminders_off), archived: !!card.archived_at,
-          eligibility: cur.row ? cur.row.eligibility : 'unknown'
-        });
-      });
-    });
-    return items;
+    return R.reminderItems(state.data, cards, state.today);
   }
 
   // ── Header: filter and window ────────────────────────────────────────────

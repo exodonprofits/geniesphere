@@ -86,6 +86,13 @@ select t.ok(t.count($$select 1 from public.benefits_catalog_versions where versi
             '0014 adds 23 verified v2 terms, each with its official source and date');
 select t.ok(t.count($$select 1 from public.benefits_catalog_versions v1 where version = 1 and effective_to is null$$) = 0,
             'every v1 term was superseded by a v2 version (kept as history)');
+select t.ok(t.count($$select 1 from public.benefits_catalog_versions where version = 3 and enrollment_required = false
+                      and verification = 'verified' and source_url like 'https://%'$$) = 5,
+            '0017 adds 5 verified v3 terms that need no enrollment');
+select t.ok(t.count($$select 1 from public.benefits_catalog_versions v2 where version = 2 and enrollment_required is null
+                      and not exists (select 1 from public.benefits_catalog_versions v3 where v3.version = 3
+                                      and v3.product_id = v2.product_id and v3.benefit_key = v2.benefit_key)$$) = 0,
+            'no current catalog term is left with unknown enrollment');
 select t.fails($$insert into public.benefits_card_catalog (product_key, issuer, display_name) values ('fake_card', 'X', 'Fake')$$,
                '42501', 'a user cannot add a catalog product');
 select t.fails($$update public.benefits_catalog_versions set cap_cents = 100$$, '42501', 'a user cannot edit catalog terms');
