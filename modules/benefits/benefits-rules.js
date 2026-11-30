@@ -251,6 +251,51 @@
     return best;
   }
 
+  /**
+   * The benefits of one card on a date: the catalog's current version of each
+   * of its product's benefits, with the owner's override applied, plus the
+   * owner's custom benefits. rows: benefits_card_benefits for any cards.
+   * cap is the amount to track: the owner's own amount if set, else the
+   * issuer's verified amount, else null (unknown, never counted).
+   */
+  function effectiveBenefits(card, versions, rows, on) {
+    var mine = (rows || []).filter(function (r) { return r.card_id === card.id; });
+    var out = [];
+    var keys = [];
+    (versions || []).forEach(function (v) {
+      if (card.product_id && v.product_id === card.product_id && keys.indexOf(v.benefit_key) === -1) keys.push(v.benefit_key);
+    });
+    keys.forEach(function (key) {
+      var v = currentVersion(versions.filter(function (x) { return x.product_id === card.product_id; }), key, on);
+      if (!v) return;
+      var o = mine.filter(function (r) { return r.benefit_key === key; })[0] || null;
+      var verified = v.verification === 'verified';
+      var issuerCap = verified ? v.cap_cents : null;
+      var ownCap = o && o.cap_cents != null ? o.cap_cents : null;
+      out.push({
+        key: key, title: (o && o.title) || v.title, kind: (o && o.kind) || v.kind,
+        cadence: (o && o.cadence) || (verified ? v.cadence : null),
+        cap: ownCap != null ? ownCap : issuerCap,
+        capSource: ownCap != null ? 'you' : (issuerCap != null ? 'issuer' : null),
+        verified: verified, version: v.version, versionId: v.id, custom: false,
+        hidden: !!(o && o.active === false), rowId: o ? o.id : null,
+        periodSource: ownCap != null || (o && o.cadence) ? 'override' : 'catalog',
+        enrollmentRequired: v.enrollment_required, eligibility: v.eligibility, terms: v.terms_summary,
+        sourceUrl: v.source_url, verifiedOn: v.verified_on
+      });
+    });
+    mine.forEach(function (r) {
+      if (r.catalog_version_id || keys.indexOf(r.benefit_key) !== -1) return;
+      out.push({
+        key: r.benefit_key, title: r.title, kind: r.kind, cadence: r.cadence, cap: r.cap_cents,
+        capSource: r.cap_cents != null ? 'you' : null, verified: false, version: null, versionId: null,
+        custom: true, hidden: r.active === false, rowId: r.id, periodSource: 'custom',
+        enrollmentRequired: null, eligibility: null, terms: null, sourceUrl: null, verifiedOn: null
+      });
+    });
+    return out;
+  }
+
   /** '$1,234.56' from integer cents (no floating-point money). */
   function formatMoney(cents) {
     if (cents == null) return '—';
@@ -272,7 +317,7 @@
     parse: parse, isDate: isDate, isLeap: isLeap, daysInMonth: daysInMonth, addDays: addDays,
     daysBetween: daysBetween, today: today, anniversaryIn: anniversaryIn, periodFor: periodFor,
     nextPeriod: nextPeriod, lastDay: lastDay, balance: balance, realized: realized,
-    reportWindow: reportWindow, netValue: netValue, reminders: reminders, currentVersion: currentVersion,
+    reportWindow: reportWindow, netValue: netValue, reminders: reminders, currentVersion: currentVersion, effectiveBenefits: effectiveBenefits,
     formatMoney: formatMoney, parseMoney: parseMoney
   };
 

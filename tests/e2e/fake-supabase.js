@@ -4,7 +4,7 @@
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(KEY));
-      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets'].forEach(function (t) { s[t] = s[t] || []; }); return s; }
+      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets'].concat(BENEFIT_TABLES).forEach(function (t) { s[t] = s[t] || []; }); seedCatalog(s); return s; }
     } catch (e) {}
     return {
       session: null,
@@ -18,8 +18,47 @@
         { id: 't2', household_id: 'h1', title: 'Old done task', status: 'done', completed_at: '2026-10-01T00:00:00Z', due_at: null }
       ],
       shopping_lists: [], shopping_items: [],
-      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], seq: 0
+      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], seq: 0,
+      benefits_card_catalog: [], benefits_catalog_versions: [], benefits_user_cards: [], benefits_card_benefits: [], benefits_enrollments: [], benefits_periods: [], benefits_usage: []
     };
+  }
+  // Benefits (0013/0014): a small catalog. v2 terms are verified (synthetic
+  // amounts kept close to the seeded ones); one benefit stays unverified.
+  var BENEFIT_TABLES = ['benefits_card_catalog', 'benefits_catalog_versions', 'benefits_user_cards', 'benefits_card_benefits', 'benefits_enrollments', 'benefits_periods', 'benefits_usage'];
+  function seedCatalog(db) {
+    BENEFIT_TABLES.forEach(function (t) { db[t] = db[t] || []; });
+    if (db.benefits_card_catalog.length) return;
+    db.benefits_card_catalog.push({ id: 'p-amex', product_key: 'amex_platinum_us', issuer: 'American Express', country: 'US', variant: 'Personal (consumer)', display_name: 'The Platinum Card from American Express', active: true },
+      { id: 'p-united', product_key: 'chase_united_club_business_us', issuer: 'Chase', country: 'US', variant: 'Business', display_name: 'United Club Business Card', active: true });
+    function v(id, product, key, version, title, kind, cap, cadence, extra) {
+      db.benefits_catalog_versions.push(Object.assign({ id: id, product_id: product, benefit_key: key, version: version, effective_from: version === 2 ? '2026-11-30' : null,
+        effective_to: null, title: title, kind: kind, cap_cents: cap, currency: 'USD', cadence: cadence, enrollment_required: null, eligibility: null,
+        terms_summary: null, source_url: version === 2 ? 'https://example.test/terms' : null, verified_on: version === 2 ? '2026-11-30' : null,
+        verification: version === 2 ? 'verified' : 'unverified' }, extra || {}));
+    }
+    v('cv1', 'p-amex', 'uber_cash', 2, 'Uber Cash', 'credit', 1500, 'month', { terms_summary: '$15 in Uber Cash each month.', enrollment_required: false });
+    v('cv2', 'p-amex', 'resy', 2, 'Resy credit', 'credit', 10000, 'quarter', { enrollment_required: true });
+    v('cv3', 'p-amex', 'walmart_plus', 2, 'Walmart+ credit', 'credit', null, 'month', { eligibility: 'Up to $12.95 plus applicable taxes each month: enter your own monthly amount.' });
+    v('cv4', 'p-amex', 'lounge_access', 2, 'Airport lounge access', 'access', null, 'none', { enrollment_required: true });
+    v('cv5', 'p-amex', 'mystery', 1, 'Mystery credit', 'credit', null, null);
+    v('cv6', 'p-united', 'rideshare', 2, 'Rideshare credit', 'credit', 1200, 'month', { enrollment_required: true });
+    v('cv7', 'p-united', 'jsx', 2, 'JSX credit', 'credit', 20000, 'card_year');
+  }
+  // Mirrors 0013's guards on benefits_usage (simplified): duplicate
+  // submissions, dates outside the period, over-cap confirmed totals.
+  function usageGuard(db, row, before) {
+    var period = db.benefits_periods.find(function (p) { return p.id === row.period_id && p.owner_user_id === row.owner_user_id; });
+    if (!period) return { message: 'Unknown benefit period.', code: '42501' };
+    if (!before && db.benefits_usage.some(function (u) { return u.card_id === row.card_id && u.idempotency_key === row.idempotency_key; }))
+      return { message: 'duplicate key value violates unique constraint "benefits_usage_card_id_idempotency_key_key"', code: '23505' };
+    if (row.entry === 'use' && (row.used_on < period.period_start || row.used_on >= period.period_end))
+      return { message: 'That date is outside this benefit period.', code: '23514' };
+    if (row.status === 'confirmed' && row.entry === 'use' && period.allowance_cents != null) {
+      var used = db.benefits_usage.filter(function (u) { return u.period_id === period.id && u.status === 'confirmed' && u.id !== row.id; })
+        .reduce(function (s, u) { return s + (u.entry === 'use' ? u.credited_cents : -u.credited_cents); }, 0);
+      if (used + row.credited_cents > period.allowance_cents) return { message: 'That is more than the ' + (period.allowance_cents - used) + ' cents left in this period.', code: '23514' };
+    }
+    return null;
   }
   function save(db) { localStorage.setItem(KEY, JSON.stringify(db)); }
 
@@ -89,7 +128,7 @@
   Query.prototype.insert = function (p) { this.op = 'insert'; this.payload = p; return this; };
   Query.prototype.update = function (p) { this.op = 'update'; this.payload = p; return this; };
   Query.prototype.delete = function () { this.op = 'delete'; return this; };
-  Query.prototype.upsert = function (p, o) { this.op = 'upsert'; this.payload = p; this.conflict = (o && o.onConflict ? o.onConflict : 'user_id').split(','); return this; };
+  Query.prototype.upsert = function (p, o) { this.op = 'upsert'; this.payload = p; this.conflict = (o && o.onConflict ? o.onConflict : 'user_id').split(','); this.ignoreDup = !!(o && o.ignoreDuplicates); return this; };
   Query.prototype.then = function (res, rej) { return Promise.resolve().then(this.run.bind(this)).then(res, rej); };
   Query.prototype.run = function () {
     var db = this.db, rows = db[this.t], self = this, uid = db.session && db.session.user.id;
@@ -101,6 +140,9 @@
     function visible(r) {
       if (self.t === 'household_invites') return owned.indexOf(r.household_id) !== -1;
       if (self.t === 'household_notifications' || self.t === 'notification_prefs') return r.user_id === uid && mine.indexOf(r.household_id) !== -1;
+      // Benefits: catalog readable by everyone signed in; the rest owner-only (ADR-027).
+      if (self.t === 'benefits_card_catalog' || self.t === 'benefits_catalog_versions') return true;
+      if (self.t.indexOf('benefits_') === 0) return r.owner_user_id === uid;
       return r.household_id === undefined || mine.indexOf(r.household_id) !== -1 || r.user_id === uid;
     }
     function match(r) { return visible(r) && self.filters.every(function (f) { return f(r); }); }
@@ -108,13 +150,29 @@
       var list = Array.isArray(this.payload) ? this.payload : [this.payload], out = [];
       for (var i = 0; i < list.length; i++) {
         var row = Object.assign({}, list[i]);
-        if (row.household_id !== undefined && mine.indexOf(row.household_id) === -1) return { data: null, error: { message: 'new row violates row-level security policy' } };
+        if (this.t === 'benefits_card_catalog' || this.t === 'benefits_catalog_versions') return { data: null, error: { message: 'permission denied for table ' + this.t, code: '42501' } };
+        if (this.t.indexOf('benefits_') === 0) {
+          if (row.owner_user_id && row.owner_user_id !== uid) return { data: null, error: { message: 'new row violates row-level security policy', code: '42501' } };
+          row.owner_user_id = uid;
+          if (/([0-9][ -]?){12,}/.test([row.nickname, row.variant, row.business_label, row.title, row.note].join(' ')))
+            return { data: null, error: { message: 'new row for relation "' + this.t + '" violates check constraint "' + this.t + '_no_card_number"', code: '23514' } };
+        }
+        if (this.t === 'benefits_usage') {
+          if (!row.entry) row.entry = 'use';
+          if (!row.status) row.status = 'confirmed';
+          var bad = usageGuard(db, row, null);
+          if (bad) return { data: null, error: bad };
+        }
+        if (row.household_id !== undefined && row.household_id !== null && mine.indexOf(row.household_id) === -1) return { data: null, error: { message: 'new row violates row-level security policy' } };
         if (this.t === 'shopping_items' && !db.shopping_lists.some(function (l) { return l.id === row.shopping_list_id && l.household_id === row.household_id; }))
           return { data: null, error: { message: 'violates foreign key constraint' } };
-        if (this.op === 'upsert') { var keys = this.conflict; var ex = rows.find(function (r) { return keys.every(function (k) { return r[k] === row[k]; }); }); if (ex) { Object.assign(ex, row); out.push(ex); continue; } }
+        if (this.op === 'upsert') { var keys = this.conflict; var ex = rows.find(function (r) { return keys.every(function (k) { return r[k] === row[k]; }); }); if (ex) { if (!this.ignoreDup) Object.assign(ex, row); out.push(ex); continue; } }
         if (!row.id && this.t !== 'user_household_context') row.id = this.t + '-' + (++db.seq);
         if (this.t === 'shopping_items') { if (row.checked === undefined) row.checked = false; }
-        if ((this.t === 'home_maintenance_items' || this.t === 'household_assets') && row.active === undefined) row.active = true;
+        if ((this.t === 'home_maintenance_items' || this.t === 'household_assets' || this.t === 'benefits_card_benefits') && row.active === undefined) row.active = true;
+        if (this.t === 'benefits_enrollments') { if (!row.state) row.state = 'unknown'; if (row.reminders_off === undefined) row.reminders_off = false; }
+        if (this.t === 'benefits_periods' && !row.eligibility) row.eligibility = 'unknown';
+        if (this.t === 'benefits_user_cards') { if (!row.usage) row.usage = 'personal'; if (row.archived_at === undefined) row.archived_at = null; }
         row.created_at = new Date(Date.now() + db.seq).toISOString();
         rows.push(row); out.push(row);
         if (this.t === 'household_tasks') notifyAssigned(db, row, null, uid);
@@ -125,6 +183,14 @@
     }
     if (this.op === 'update') {
       var changed = rows.filter(match);
+      if (this.t === 'benefits_usage') {
+        for (var c = 0; c < changed.length; c++) {
+          var u = changed[c];
+          if (u.status !== 'pending' || Object.keys(self.payload).some(function (key) { return key !== 'status'; }))
+            return { data: null, error: { message: 'Only a pending entry can be confirmed or cancelled.', code: '42501' } };
+          if (self.payload.status === 'confirmed') { var b2 = usageGuard(db, Object.assign({}, u, { status: 'confirmed' }), u); if (b2) return { data: null, error: b2 }; }
+        }
+      }
       changed.forEach(function (r) {
         var before = r.assigned_to;
         Object.assign(r, self.payload);

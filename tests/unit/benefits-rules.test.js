@@ -189,6 +189,31 @@ test('current catalog version: newest in effect wins; ended versions drop out', 
   assert.strictEqual(R.currentVersion(vs, 'nope', '2027-01-01'), null);
 });
 
+test('effective benefits: verified terms count; unverified never do; owner amounts win; custom included', () => {
+  const card = { id: 'c1', product_id: 'p1' };
+  const versions = [
+    { id: 'v1', product_id: 'p1', benefit_key: 'resy', version: 1, effective_to: '2026-11-30', verification: 'unverified', title: 'Resy credit', kind: 'credit', cap_cents: null, cadence: null },
+    { id: 'v2', product_id: 'p1', benefit_key: 'resy', version: 2, effective_from: '2026-11-30', verification: 'verified', title: 'Resy credit', kind: 'credit', cap_cents: 10000, cadence: 'quarter' },
+    { id: 'v3', product_id: 'p1', benefit_key: 'mystery', version: 1, verification: 'unverified', title: 'Mystery credit', kind: 'credit', cap_cents: null, cadence: null },
+    { id: 'v4', product_id: 'p1', benefit_key: 'walmart', version: 2, effective_from: '2026-11-30', verification: 'verified', title: 'Walmart+', kind: 'credit', cap_cents: null, cadence: 'month' },
+    { id: 'x1', product_id: 'p2', benefit_key: 'other', version: 1, verification: 'verified', title: 'Other card', kind: 'credit', cap_cents: 500, cadence: 'month' }
+  ];
+  const rows = [
+    { id: 'r1', card_id: 'c1', benefit_key: 'walmart', catalog_version_id: 'v4', cap_cents: 1395, cadence: null, active: true },
+    { id: 'r2', card_id: 'c1', benefit_key: 'gym', catalog_version_id: null, title: 'Gym credit', kind: 'credit', cap_cents: 2000, cadence: 'month', active: true },
+    { id: 'r3', card_id: 'other-card', benefit_key: 'resy', cap_cents: 1, active: true }
+  ];
+  const b = Object.fromEntries(R.effectiveBenefits(card, versions, rows, '2026-12-05').map((x) => [x.key, x]));
+  assert.deepStrictEqual(Object.keys(b).sort(), ['gym', 'mystery', 'resy', 'walmart']);
+  assert.strictEqual(b.resy.cap, 10000); assert.strictEqual(b.resy.capSource, 'issuer'); assert.strictEqual(b.resy.version, 2);
+  assert.strictEqual(b.mystery.cap, null); assert.strictEqual(b.mystery.cadence, null); assert.strictEqual(b.mystery.capSource, null);
+  assert.strictEqual(b.walmart.cap, 1395); assert.strictEqual(b.walmart.capSource, 'you'); assert.strictEqual(b.walmart.periodSource, 'override');
+  assert.strictEqual(b.gym.custom, true); assert.strictEqual(b.gym.cap, 2000);
+  // Before v2 took effect, the same card shows the unverified v1 with no amount.
+  const early = Object.fromEntries(R.effectiveBenefits(card, versions, [], '2026-11-01').map((x) => [x.key, x]));
+  assert.strictEqual(early.resy.cap, null);
+});
+
 // --- Money and dates -------------------------------------------------------
 test('money is formatted and parsed in integer cents', () => {
   assert.strictEqual(R.formatMoney(123456), '$1,234.56');
