@@ -235,6 +235,22 @@
     });
   }
 
+  /**
+   * The catalog version of a benefit in effect on a date: effective_from on or
+   * before it (or open), effective_to after it (exclusive, or open); the
+   * highest version wins. Null if none applies.
+   */
+  function currentVersion(versions, benefitKey, on) {
+    var best = null;
+    (versions || []).forEach(function (v) {
+      if (v.benefit_key !== benefitKey) return;
+      if (v.effective_from && v.effective_from > on) return;
+      if (v.effective_to && on >= v.effective_to) return;
+      if (!best || v.version > best.version) best = v;
+    });
+    return best;
+  }
+
   /** '$1,234.56' from integer cents (no floating-point money). */
   function formatMoney(cents) {
     if (cents == null) return '—';
@@ -256,7 +272,7 @@
     parse: parse, isDate: isDate, isLeap: isLeap, daysInMonth: daysInMonth, addDays: addDays,
     daysBetween: daysBetween, today: today, anniversaryIn: anniversaryIn, periodFor: periodFor,
     nextPeriod: nextPeriod, lastDay: lastDay, balance: balance, realized: realized,
-    reportWindow: reportWindow, netValue: netValue, reminders: reminders,
+    reportWindow: reportWindow, netValue: netValue, reminders: reminders, currentVersion: currentVersion,
     formatMoney: formatMoney, parseMoney: parseMoney
   };
 

@@ -175,6 +175,20 @@ test('card renewal: 30 days ahead, archived and unknown dates stay quiet', () =>
   assert.strictEqual(R.reminders([], cards, '2027-01-29').length, 0);
 });
 
+// --- Catalog versions ------------------------------------------------------
+test('current catalog version: newest in effect wins; ended versions drop out', () => {
+  const vs = [
+    { benefit_key: 'resy', version: 1, effective_from: null, effective_to: '2026-11-30' },
+    { benefit_key: 'resy', version: 2, effective_from: '2026-11-30', effective_to: null },
+    { benefit_key: 'instacart', version: 2, effective_from: '2026-11-30', effective_to: '2028-01-01' }
+  ];
+  assert.strictEqual(R.currentVersion(vs, 'resy', '2026-11-29').version, 1);
+  assert.strictEqual(R.currentVersion(vs, 'resy', '2026-11-30').version, 2);
+  assert.strictEqual(R.currentVersion(vs, 'instacart', '2027-12-31').version, 2);
+  assert.strictEqual(R.currentVersion(vs, 'instacart', '2028-01-01'), null);
+  assert.strictEqual(R.currentVersion(vs, 'nope', '2027-01-01'), null);
+});
+
 // --- Money and dates -------------------------------------------------------
 test('money is formatted and parsed in integer cents', () => {
   assert.strictEqual(R.formatMoney(123456), '$1,234.56');

@@ -78,9 +78,14 @@ insert into public.household_members (household_id, user_id, role) values
 set role authenticated;
 select t.login(:A);
 select t.ok(t.count('select 1 from public.benefits_card_catalog') = 2, 'catalog has the 2 initial products');
-select t.ok(t.count('select 1 from public.benefits_catalog_versions') = 20, 'catalog has 20 candidate benefits');
-select t.ok(t.count($$select 1 from public.benefits_catalog_versions where verification <> 'unverified' or cap_cents is not null or cadence is not null$$) = 0,
-            'every seeded term is unverified, with no amount and no cadence');
+select t.ok(t.count('select 1 from public.benefits_catalog_versions where version = 1') = 20, 'catalog has 20 candidate benefits (v1)');
+select t.ok(t.count($$select 1 from public.benefits_catalog_versions where version = 1 and (verification <> 'unverified' or cap_cents is not null or cadence is not null)$$) = 0,
+            'every seeded v1 term is unverified, with no amount and no cadence');
+select t.ok(t.count($$select 1 from public.benefits_catalog_versions where version = 2 and verification = 'verified'
+                      and source_url like 'https://%' and verified_on = date '2026-11-30'$$) = 23,
+            '0014 adds 23 verified v2 terms, each with its official source and date');
+select t.ok(t.count($$select 1 from public.benefits_catalog_versions v1 where version = 1 and effective_to is null$$) = 0,
+            'every v1 term was superseded by a v2 version (kept as history)');
 select t.fails($$insert into public.benefits_card_catalog (product_key, issuer, display_name) values ('fake_card', 'X', 'Fake')$$,
                '42501', 'a user cannot add a catalog product');
 select t.fails($$update public.benefits_catalog_versions set cap_cents = 100$$, '42501', 'a user cannot edit catalog terms');
