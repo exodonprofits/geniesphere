@@ -180,9 +180,8 @@ create table if not exists public.benefits_user_cards (
   updated_at timestamptz not null default now(),
   unique (id, owner_user_id),
   check (usage = 'business' or business_label is null),
-  check (public.benefits_guard_card_number(nickname)),
-  check (public.benefits_guard_card_number(variant)),
-  check (public.benefits_guard_card_number(business_label))
+  constraint benefits_user_cards_no_card_number check (public.benefits_guard_card_number(nickname)
+    and public.benefits_guard_card_number(variant) and public.benefits_guard_card_number(business_label))
 );
 create index if not exists benefits_user_cards_owner_idx on public.benefits_user_cards (owner_user_id);
 
@@ -207,7 +206,7 @@ create table if not exists public.benefits_card_benefits (
   unique (card_id, benefit_key),
   -- A custom benefit (no catalog row) needs its own title and kind.
   check (catalog_version_id is not null or (title is not null and kind is not null)),
-  check (public.benefits_guard_card_number(title))
+  constraint benefits_card_benefits_no_card_number check (public.benefits_guard_card_number(title))
 );
 
 -- 4. Enrollment ----------------------------------------------------------------
@@ -269,7 +268,7 @@ create table if not exists public.benefits_usage (
   unique (card_id, idempotency_key),
   check ((entry = 'reversal') = (reversal_of is not null)),
   check (entry = 'use' or status = 'confirmed'),
-  check (public.benefits_guard_card_number(note))
+  constraint benefits_usage_no_card_number check (public.benefits_guard_card_number(note))
 );
 create index if not exists benefits_usage_period_idx on public.benefits_usage (period_id);
 
