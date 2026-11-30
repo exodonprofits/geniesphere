@@ -78,13 +78,14 @@ insert into public.household_members (household_id, user_id, role) values
 set role authenticated;
 select t.login(:A);
 select t.ok(t.count('select 1 from public.benefits_card_catalog') = 2, 'catalog has the 2 initial products');
-select t.ok(t.count('select 1 from public.benefits_catalog_versions where version = 1') = 20, 'catalog has 20 candidate benefits (v1)');
-select t.ok(t.count($$select 1 from public.benefits_catalog_versions where version = 1 and (verification <> 'unverified' or cap_cents is not null or cadence is not null)$$) = 0,
+select t.ok(t.count($$select 1 from public.benefits_catalog_versions where version = 1 and benefit_key not in ('instacart_credit', 'avis_travel_credit')$$) = 20,
+            'catalog has 20 candidate benefits (v1 from 0013)');
+select t.ok(t.count($$select 1 from public.benefits_catalog_versions where version = 1 and benefit_key not in ('instacart_credit', 'avis_travel_credit') and (verification <> 'unverified' or cap_cents is not null or cadence is not null)$$) = 0,
             'every seeded v1 term is unverified, with no amount and no cadence');
 select t.ok(t.count($$select 1 from public.benefits_catalog_versions where version = 2 and verification = 'verified'
                       and source_url like 'https://%' and verified_on = date '2026-11-30'$$) = 23,
             '0014 adds 23 verified v2 terms, each with its official source and date');
-select t.ok(t.count($$select 1 from public.benefits_catalog_versions v1 where version = 1 and effective_to is null$$) = 0,
+select t.ok(t.count($$select 1 from public.benefits_catalog_versions v1 where version = 1 and verification = 'unverified' and effective_to is null$$) = 0,
             'every v1 term was superseded by a v2 version (kept as history)');
 select t.ok(t.count($$select 1 from public.benefits_catalog_versions where version = 3 and enrollment_required = false
                       and verification = 'verified' and source_url like 'https://%'$$) = 5,
@@ -93,6 +94,13 @@ select t.ok(t.count($$select 1 from public.benefits_catalog_versions v2 where ve
                       and not exists (select 1 from public.benefits_catalog_versions v3 where v3.version = 3
                                       and v3.product_id = v2.product_id and v3.benefit_key = v2.benefit_key)$$) = 0,
             'no current catalog term is left with unknown enrollment');
+select t.ok(t.count($$select 1 from public.benefits_catalog_versions v join public.benefits_card_catalog c on c.id = v.product_id
+                      where c.product_key = 'chase_united_club_business_us' and v.verification = 'verified' and v.kind = 'credit'
+                        and ((v.benefit_key = 'instacart_credit' and v.cap_cents = 2000 and v.cadence = 'month'
+                              and v.enrollment_required and v.effective_to = date '2028-01-01')
+                          or (v.benefit_key = 'avis_travel_credit' and v.cap_cents = 10000 and v.cadence = 'card_year'
+                              and not v.enrollment_required))$$) = 2,
+            '0018 adds the Instacart ($20 a month, ends 2027) and Avis/Budget ($100 a card year) credits');
 select t.fails($$insert into public.benefits_card_catalog (product_key, issuer, display_name) values ('fake_card', 'X', 'Fake')$$,
                '42501', 'a user cannot add a catalog product');
 select t.fails($$update public.benefits_catalog_versions set cap_cents = 100$$, '42501', 'a user cannot edit catalog terms');
