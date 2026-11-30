@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Runs migration 0013 and its RLS/guard tests on a throwaway local Postgres.
+# Usage: tests/db/run.sh   (needs Postgres 16 binaries; runs as user postgres)
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+bin="${PG_BIN:-/usr/lib/postgresql/16/bin}"
+work="$(mktemp -d)"
+chmod 755 "$work"
+as_pg() { if [ "$(id -un)" = postgres ]; then "$@"; else su postgres -s /bin/bash -c "$(printf '%q ' "$@")"; fi; }
+cleanup() { as_pg "$bin/pg_ctl" -D "$work/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$work"; }
+trap cleanup EXIT
+chown postgres "$work" 2>/dev/null || true
+as_pg "$bin/initdb" -D "$work/data" -U postgres -A trust >/dev/null
+as_pg "$bin/pg_ctl" -D "$work/data" -o "-k $work -c listen_addresses=''" -l "$work/log" -w start >/dev/null
+psql_run() { as_pg "$bin/psql" -h "$work" -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 "$@"; }
+psql_run -f "$here/bootstrap.sql"
+psql_run -f "$repo/supabase/migrations/0013_benefits.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
+psql_run -o /dev/null -f "$here/benefits_rls.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
+echo "benefits DB tests: PASS"

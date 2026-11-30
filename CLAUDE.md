@@ -61,6 +61,7 @@ What this means for every change:
 - Nutrition
 - Grocery
 - Home
+- Benefits & Memberships (Personal Finance; owner-approved exception, ADR-027, `docs/BENEFITS-SPEC.md` Phase 1 only)
 
 Do not add Travel, Vehicle, Finance, Salon, Rental, Arowana, or other modules to active development unless explicitly requested.
 
