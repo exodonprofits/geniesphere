@@ -587,6 +587,20 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.waitForSelector('.gs-bn-card');
   step('Benefits: an unshared adult in the household sees no cards or reminders; archive keeps history and restores');
 
+  // An account in no household (another product sharing this project's auth, ADR-028).
+  await page.evaluate(() => {
+    const d = window.__fakeDb.load();
+    d.users.push({ id: 'u8', email: 'traveler@example.com', password: 'pw' });
+    d.session = { user: { id: 'u8', email: 'traveler@example.com' } };
+    window.__fakeDb.save(d);
+  });
+  await page.goto(BASE + '/modules/benefits/index.html');
+  await page.waitForFunction(() => /not part of a household/.test(document.querySelector('#status').textContent));
+  assert.strictEqual(await page.isVisible('#add-panel'), false, 'no add-card form outside a household');
+  assert.strictEqual(await page.$$eval('.gs-bn-card', els => els.length), 0, 'outsider sees no cards');
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.session = { user: { id: 'u1', email: 'jimmy@example.com' } }; window.__fakeDb.save(d); });
+  step('Benefits: an account outside every household gets no add-card form');
+
   // 9. Sign out from the shell
   await page.click('.gs-account-btn');
   await page.click('#gs-account-menu button:has-text("Sign out")');

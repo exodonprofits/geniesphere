@@ -17,7 +17,14 @@ grant usage on schema auth to anon, authenticated, service_role;
 grant execute on function auth.uid() to anon, authenticated, service_role;
 grant usage on schema public to anon, authenticated, service_role;
 
-create table public.households (id uuid primary key default gen_random_uuid(), name text not null);
+-- owner_id is NOT NULL in production; nullable here so the fixtures can be
+-- inserted as the superuser. The insert policy is production's pre-0016 one.
+create table public.households (id uuid primary key default gen_random_uuid(), name text not null,
+                                owner_id uuid default auth.uid());
+alter table public.households enable row level security;
+create policy "households insert own" on public.households
+  for insert to authenticated with check (owner_id = auth.uid());
+grant insert on public.households to authenticated;
 create table public.household_members (
   household_id uuid not null references public.households(id) on delete cascade,
   user_id uuid not null references auth.users(id) on delete cascade,

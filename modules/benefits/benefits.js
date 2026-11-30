@@ -736,7 +736,15 @@
     try {
       var session = await GS.auth.requireSession();
       if (!session) return;
-      try { state.ctx = await GS.household.current(); } catch (e) { state.ctx = null; }
+      var noHousehold = false;
+      try { state.ctx = await GS.household.current(); noHousehold = !state.ctx; } catch (e) { state.ctx = null; }
+      // GenieSphere members only (ADR-028); the database enforces the same rule.
+      if (noHousehold) {
+        $('add-panel').hidden = true;
+        $('window').hidden = true;
+        show('You are not part of a household yet. Ask the household owner to invite you.');
+        return;
+      }
       state.data = await B.load();
       fillProducts();
       await reload();
