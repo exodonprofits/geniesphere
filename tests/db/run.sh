@@ -17,5 +17,6 @@ psql_run() { as_pg "$bin/psql" -h "$work" -U postgres -d postgres -X -q -v ON_ER
 psql_run -f "$here/bootstrap.sql"
 psql_run -f "$repo/supabase/migrations/0013_benefits.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
 psql_run -f "$repo/supabase/migrations/0014_benefits_catalog_verified_2026_11.sql"
+psql_run -f "$repo/supabase/migrations/0015_benefits_guard_search_path.sql"
 psql_run -o /dev/null -f "$here/benefits_rls.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
 echo "benefits DB tests: PASS"
