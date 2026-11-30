@@ -235,3 +235,20 @@ select t.ok(t.changed(format($$update public.benefits_user_cards set archived_at
 select t.ok(t.count(format($$select 1 from public.benefits_usage where card_id = %L$$, :'card_a')) = 4,
             'archived card keeps its usage history');
 reset role;
+
+-- 8. Members only (0016): an account with no household (e.g. a Voyage Genie
+-- user sharing this project's auth) cannot create a household or a card.
+insert into auth.users (id) values ('eeeeeeee-0000-0000-0000-000000000005');
+\set E '''eeeeeeee-0000-0000-0000-000000000005'''
+set role authenticated;
+select t.login(:E);
+select t.fails($$insert into public.households (name) values ('Outsider')$$,
+               '42501', 'an account outside every household cannot create a household');
+select t.fails($$insert into public.benefits_user_cards (nickname) values ('Outsider card')$$,
+               '42501', 'an account outside every household cannot add a card');
+select t.login(:A);
+select t.ok(t.changed($$insert into public.households (name) values ('A second home')$$) = 1,
+            'a household member can still create a household');
+select t.ok(t.changed($$insert into public.benefits_user_cards (nickname) values ('Another card')$$) = 1,
+            'a household member can still add a card');
+reset role;
