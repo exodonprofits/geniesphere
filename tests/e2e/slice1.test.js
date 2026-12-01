@@ -601,6 +601,60 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.session = { user: { id: 'u1', email: 'jimmy@example.com' } }; window.__fakeDb.save(d); });
   step('Benefits: an account outside every household gets no add-card form');
 
+  // Advisers (ADR-029): only their assigned tasks; Home only with the owner's toggle; access can end.
+  await page.evaluate(() => {
+    const d = window.__fakeDb.load();
+    d.users.push({ id: 'u6', email: 'cpa@example.com', password: 'pw' });
+    d.household_members.push({ household_id: 'h1', user_id: 'u6', role: 'adviser', email: 'cpa@example.com', display_name: 'Pat',
+      adviser_label: 'CPA', can_view_homes: false, access_until: null, created_at: '2026-10-03T00:00:00Z' });
+    d.household_tasks.push({ id: 't-cpa', household_id: 'h1', title: 'Send 1099s', status: 'todo', completed_at: null, due_at: null, assigned_to: 'u6', created_by: 'u1' });
+    d.user_household_context = d.user_household_context.filter((c) => c.user_id !== 'u6');
+    d.session = { user: { id: 'u6', email: 'cpa@example.com' } };
+    window.__fakeDb.save(d);
+  });
+  await page.goto(BASE + '/core/dashboard/index.html');
+  await page.waitForURL(/\/core\/tasks\/index\.html/);
+  await page.waitForSelector('.gs-task');
+  assert.deepStrictEqual(await page.$$eval('#open .gs-task-title', (els) => els.map((e) => e.textContent)), ['Send 1099s'], 'adviser sees only their task');
+  assert.strictEqual(await page.isVisible('#add-panel'), false, 'adviser cannot add tasks');
+  assert.strictEqual(await page.$$eval('#open .gs-task-who', (els) => els.length), 0, 'adviser cannot reassign');
+  const nav = await page.$$eval('.gs-topnav a[data-key]', (els) => els.map((e) => e.dataset.key));
+  assert.deepStrictEqual(nav, ['tasks'], 'adviser nav shows only Tasks: ' + nav);
+  assert.strictEqual(await page.$$eval('.gs-genie-fab', (els) => els.length), 0, 'no Genie for advisers');
+  await page.click('#open .gs-task input[type=checkbox]');
+  await page.waitForSelector('#done-panel:not([hidden])');
+  assert.strictEqual(await page.evaluate(() => !!window.__fakeDb.load().household_tasks.find((t) => t.id === 't-cpa').completed_at), true, 'adviser completed their task');
+  step('Adviser: dashboard goes to Tasks; only their task, no add, assign or Genie; they can complete it');
+
+  for (const url of ['/modules/grocery/index.html', '/modules/benefits/index.html', '/modules/home/index.html']) {
+    await page.goto(BASE + url);
+    await page.waitForSelector('.gs-blocked');
+    assert.ok(/Not available to advisers/.test(await page.textContent('.gs-blocked')), url + ' is blocked for advisers');
+  }
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find((m) => m.user_id === 'u6').can_view_homes = true; window.__fakeDb.save(d); });
+  await page.goto(BASE + '/modules/home/index.html');
+  await page.waitForFunction(() => /view only/.test(document.querySelector('#household-label').textContent));
+  assert.strictEqual(await page.$$eval('.gs-upkeep-actions', (els) => els.length), 0, 'adviser cannot mark upkeep done');
+  assert.strictEqual(await page.$$eval('.gs-blocked', (els) => els.length), 0, 'Home opens once the owner allows it');
+  step('Adviser: grocery, Benefits blocked; Home only with the owner’s toggle, and read-only');
+
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find((m) => m.user_id === 'u6').access_until = '2020-01-01'; window.__fakeDb.save(d); });
+  await page.goto(BASE + '/core/tasks/index.html');
+  await page.waitForSelector('.gs-blocked');
+  assert.ok(/access as an adviser ended/.test(await page.textContent('.gs-blocked')), 'expired adviser is told access ended');
+  step('Adviser: after the end date the app says access ended');
+
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find((m) => m.user_id === 'u6').access_until = null; d.session = { user: { id: 'u1', email: 'jimmy@example.com' } }; window.__fakeDb.save(d); });
+  await page.goto(BASE + '/core/settings/index.html');
+  await page.waitForFunction(() => /CPA/.test(document.querySelector('#members').textContent));
+  assert.ok(/CPA · homes and vehicles/.test(await page.textContent('#members')), 'owner sees the adviser with their access');
+  await page.selectOption('#i-role', 'adviser');
+  assert.strictEqual(await page.isVisible('#i-adviser'), true, 'adviser fields appear in the invite form');
+  await page.goto(BASE + '/core/tasks/index.html');
+  await page.waitForFunction(() => document.querySelectorAll('#t-who option').length > 1);
+  assert.ok((await page.$$eval('#t-who option', (els) => els.map((e) => e.textContent))).includes('Pat (CPA)'), 'owner can assign tasks to the adviser');
+  step('Owner: sees the adviser’s access, can invite advisers and assign them tasks');
+
   // 9. Sign out from the shell
   await page.click('.gs-account-btn');
   await page.click('#gs-account-menu button:has-text("Sign out")');

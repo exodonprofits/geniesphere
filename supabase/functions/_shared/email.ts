@@ -74,15 +74,20 @@ function fallbackLink(href: string): string {
 export function inviteEmail(o: {
   inviterName: string; householdName: string; inviteeName?: string | null; email: string;
   link: string; expiresAt: string; siteUrl: string;
+  adviser?: { label?: string | null } | null;
 }): Email {
   const greeting = o.inviteeName ? `Hi ${o.inviteeName},` : "Hello,";
+  // Advisers see only the tasks assigned to them (ADR-029), not the household's lists.
+  const what = o.adviser
+    ? `as their ${o.adviser.label || "adviser"}. You'll see only the tasks ${o.inviterName} assigns to you`
+    : "a private space for the household’s shared grocery list, weekly meal plans and tasks";
   const expires = longDate(o.expiresAt);
   const subject = `${o.inviterName} invited you to ${o.householdName} on GenieSphere`;
   const body = `
 <p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:${BRAND.accent};">Private invitation</p>
 <h1 style="margin:0 0 20px;font-family:Georgia,'Times New Roman',serif;font-size:30px;line-height:36px;font-weight:normal;color:${BRAND.ink};">Join ${esc(o.householdName)}</h1>
 <p style="margin:0 0 14px;font-size:16px;line-height:25px;">${esc(greeting)}</p>
-<p style="margin:0;font-size:16px;line-height:25px;">${esc(o.inviterName)} has invited you to <strong style="color:${BRAND.ink};">${esc(o.householdName)}</strong> on GenieSphere, a private space for the household’s shared grocery list, weekly meal plans and tasks.</p>
+<p style="margin:0;font-size:16px;line-height:25px;">${esc(o.inviterName)} has invited you to <strong style="color:${BRAND.ink};">${esc(o.householdName)}</strong> on GenieSphere, ${esc(what)}.</p>
 ${button(`Join ${o.householdName}`, o.link)}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;background:${BRAND.soft};border-radius:14px;">
 <tr><td style="padding:14px 18px;font-size:14px;line-height:21px;color:${BRAND.text};">
@@ -92,12 +97,13 @@ ${fallbackLink(o.link)}`;
   const footer = `You received this because ${esc(o.inviterName)} invited ${esc(o.email)}. Not expecting it? You can ignore this email; nothing happens unless you join.<br>Questions? Reply to this email.<br><br>GenieSphere · geniesphere.com`;
   const text = [
     greeting, "",
-    `${o.inviterName} has invited you to ${o.householdName} on GenieSphere, a private space for the household's shared grocery list, weekly meal plans and tasks.`, "",
+    `${o.inviterName} has invited you to ${o.householdName} on GenieSphere, ${what.replace("\u2019", "'")}.`, "",
     `Join ${o.householdName}: ${o.link}`, "",
     `This invitation is for ${o.email}, which will be your sign-in. The link works once and expires on ${expires}.`, "",
     "Not expecting it? Ignore this email; nothing happens unless you join.",
   ].join("\n");
-  return { subject, text, html: frame({ preheader: `Join to share the grocery list, meal plans and tasks with ${o.inviterName}.`, siteUrl: o.siteUrl, body, footer }) };
+  const preheader = o.adviser ? `${o.inviterName} would like to work with you on GenieSphere.` : `Join to share the grocery list, meal plans and tasks with ${o.inviterName}.`;
+  return { subject, text, html: frame({ preheader, siteUrl: o.siteUrl, body, footer }) };
 }
 
 export function resetEmail(o: { link: string; email: string; siteUrl: string }): Email {
@@ -147,6 +153,7 @@ export interface DigestTask { title: string; due: string; who?: string | null; s
 export function digestEmail(o: {
   name?: string | null; householdName: string; overdue: DigestTask[]; week: DigestTask[];
   link: string; prefsLink: string; email: string; siteUrl: string;
+  onlyYours?: boolean;
 }): Email {
   const n = o.overdue.length + o.week.length;
   const subject = n
@@ -165,7 +172,9 @@ export function digestEmail(o: {
   }
   const hello = o.name ? `Hi ${o.name},` : "Hello,";
   const intro = n
-    ? `Here’s what’s on for ${o.householdName} in the coming week: your tasks and the ones nobody has taken yet.`
+    ? (o.onlyYours
+      ? `Here’s what ${o.householdName} has asked of you for the coming week.`
+      : `Here’s what’s on for ${o.householdName} in the coming week: your tasks and the ones nobody has taken yet.`)
     : `Nothing is overdue or due in the coming week for you at ${o.householdName}. Enjoy the quiet.`;
   const body = `
 <p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:${BRAND.accent};">Weekly summary</p>

@@ -699,6 +699,8 @@ Deno.serve(async (req) => {
   const { data: member } = await admin.from("household_members").select("user_id, role")
     .eq("household_id", householdId).eq("user_id", userId).maybeSingle();
   if (!member) return json({ error: "You are not a member of this household." }, 403);
+  // Advisers have no AI access (ADR-029): Genie and meal tools read household data.
+  if (member.role === "adviser") return json({ error: "Genie isn't available to advisers." }, 403);
   // Meal plans are changed by owners and adults only (ADR-026); checked before
   // the daily limit so an assistant's try doesn't use one up.
   if (task === "meal_plan.generate" && !["owner", "adult", "member"].includes(member.role)) {

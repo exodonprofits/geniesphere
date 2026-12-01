@@ -135,11 +135,20 @@
     if (!rows) return { data: null, error: { message: 'relation ' + this.t + ' does not exist' } };
     if (!uid) return { data: null, error: { message: 'not signed in' } };
     // Approximate RLS: household-scoped tables visible only to members.
-    var mine = db.household_members.filter(function (m) { return m.user_id === uid; }).map(function (m) { return m.household_id; });
+    // Advisers (0019) are not "members": they get only what is granted below.
+    var today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
+    var mine = db.household_members.filter(function (m) { return m.user_id === uid && m.role !== 'adviser'; }).map(function (m) { return m.household_id; });
+    var advising = db.household_members.filter(function (m) { return m.user_id === uid && m.role === 'adviser' && (!m.access_until || m.access_until >= today); });
+    var adv = advising.map(function (m) { return m.household_id; });
+    var advHomes = advising.filter(function (m) { return m.can_view_homes; }).map(function (m) { return m.household_id; });
     var owned = db.household_members.filter(function (m) { return m.user_id === uid && m.role === 'owner'; }).map(function (m) { return m.household_id; });
     function visible(r) {
       if (self.t === 'household_invites') return owned.indexOf(r.household_id) !== -1;
-      if (self.t === 'household_notifications' || self.t === 'notification_prefs') return r.user_id === uid && mine.indexOf(r.household_id) !== -1;
+      if (self.t === 'household_notifications' || self.t === 'notification_prefs') return r.user_id === uid && (mine.indexOf(r.household_id) !== -1 || adv.indexOf(r.household_id) !== -1);
+      if (self.t === 'households') return mine.indexOf(r.id) !== -1 || adv.indexOf(r.id) !== -1 || r.owner_id === uid;
+      if (self.t === 'household_members') return mine.indexOf(r.household_id) !== -1 || r.user_id === uid || (adv.indexOf(r.household_id) !== -1 && r.role === 'owner');
+      if (self.t === 'household_tasks' && adv.indexOf(r.household_id) !== -1) return r.assigned_to === uid;
+      if ((self.t === 'household_assets' || self.t === 'home_maintenance_items') && advHomes.indexOf(r.household_id) !== -1) return true;
       // Benefits: catalog readable by everyone signed in; the rest owner-only (ADR-027).
       if (self.t === 'benefits_card_catalog' || self.t === 'benefits_catalog_versions') return true;
       if (self.t.indexOf('benefits_') === 0) return r.owner_user_id === uid;
@@ -206,7 +215,8 @@
     }
     var data = rows.filter(match).map(function (r) { return Object.assign({}, r); });
     if (this.t === 'household_members' && /households/.test(this.cols))
-      data.forEach(function (r) { r.households = db.households.find(function (h) { return h.id === r.household_id; }) || null; });
+      // The embedded household follows its own RLS (an adviser whose access ended gets null).
+      data.forEach(function (r) { r.households = db.households.find(function (h) { return h.id === r.household_id && (mine.indexOf(h.id) !== -1 || adv.indexOf(h.id) !== -1); }) || null; });
     this.orders.slice().reverse().forEach(function (o) {
       data.sort(function (a, b) { var x = a[o[0]], y = b[o[0]]; if (x === y) return 0; if (x === null || x === undefined) return 1; if (y === null || y === undefined) return -1; return (x < y ? -1 : 1) * (o[1] ? 1 : -1); });
     });

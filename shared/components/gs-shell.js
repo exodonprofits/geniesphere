@@ -86,7 +86,7 @@
   }
 
   function navLink(item, active) {
-    var link = el('a', { href: item.href, class: 'gs-nav-link' });
+    var link = el('a', { href: item.href, class: 'gs-nav-link', 'data-key': item.key });
     if (item.key === active) {
       link.classList.add('is-active');
       link.setAttribute('aria-current', 'page');
@@ -216,6 +216,60 @@
     document.body.appendChild(bottomNav);
     document.body.classList.add('gs-has-shell');
     if (active !== 'genie') genieButton();
+    applyRole(active, [topNav, bottomNav], brand);
+  }
+
+  // Advisers (ADR-029) see only Tasks, Notifications, Settings, and Home if
+  // the owner allowed it. The database enforces this; the shell only keeps
+  // the app from offering pages that would be empty or refuse them.
+  function blockPage(title, text) {
+    var main = document.querySelector('main') || document.body;
+    Array.prototype.forEach.call(main.children, function (child) { child.hidden = true; });
+    var panel = el('section', { class: 'gs-panel gs-blocked', role: 'status' }, [
+      el('div', { class: 'gs-panel-body' }, [
+        el('h1', { class: 'gs-title', text: title }),
+        el('p', { class: 'gs-subtitle', text: text }),
+        el('a', { href: '/core/tasks/index.html', class: 'gs-btn gs-btn-primary', text: 'Go to your tasks' })
+      ])
+    ]);
+    main.appendChild(panel);
+  }
+
+  function applyRole(active, navs, brand) {
+    var GS = window.GenieSphere;
+    Promise.resolve()
+      .then(function () { return GS.household && GS.auth.session(); })
+      .then(function (session) { return session ? GS.household.current() : undefined; })
+      .then(function (ctx) {
+        var H = GS.household;
+        if (ctx === undefined) return;
+        if (!ctx) {
+          if (H.ended) {
+            var until = new Date(H.ended.until + 'T12:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+            navs.forEach(function (nav) { nav.querySelectorAll('a[data-key]').forEach(function (a) { if (a.dataset.key !== 'settings') a.remove(); }); });
+            var fab0 = document.querySelector('.gs-genie-fab');
+            if (fab0) { fab0.remove(); document.body.classList.remove('gs-has-genie-fab'); }
+            blockPage('Your access has ended', 'Your access as an adviser ended on ' + until + '. Ask the household owner if you need it again.');
+            var link = document.querySelector('.gs-blocked .gs-btn');
+            if (link) link.remove();
+          }
+          return;
+        }
+        if (!H.isAdviser(ctx)) return;
+        document.body.classList.add('gs-adviser');
+        navs.forEach(function (nav) {
+          nav.querySelectorAll('a[data-key]').forEach(function (a) { if (!H.allows(ctx, a.dataset.key)) a.remove(); });
+        });
+        brand.setAttribute('href', '/core/tasks/index.html');
+        var fab = document.querySelector('.gs-genie-fab');
+        if (fab) { fab.remove(); document.body.classList.remove('gs-has-genie-fab'); }
+        if (!H.allows(ctx, active)) {
+          if (active === 'dashboard') { window.location.replace('/core/tasks/index.html'); return; }
+          blockPage('Not available to advisers', ctx.name + ' shares only the tasks assigned to you' +
+            (ctx.canViewHomes ? ', and its homes and vehicles.' : '.'));
+        }
+      })
+      .catch(function () { /* the page shows its own errors */ });
   }
 
   function loadScript(src) {

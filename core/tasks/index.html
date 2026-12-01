@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Tasks · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261130c" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201a" />
 </head>
 <body data-gs-shell="tasks">
   <main class="gs-shell">
@@ -18,7 +18,7 @@
     </header>
     <p id="status" class="gs-status" role="status"></p>
 
-    <section class="gs-panel">
+    <section id="add-panel" class="gs-panel">
       <div class="gs-panel-head">
         <div class="gs-panel-head-left">
           <span class="gs-panel-icon" data-gs-icon="sparkle"></span>
@@ -71,12 +71,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261130c"></script>
-  <script src="/shared/js/gs-client.js?v=20261130c"></script>
-  <script src="/shared/js/gs-auth.js?v=20261130c"></script>
-  <script src="/shared/components/gs-shell.js?v=20261130c"></script>
-  <script src="/core/household/household.js?v=20261130c"></script>
-  <script src="/core/tasks/tasks.js?v=20261130c"></script>
+  <script src="/shared/js/app-config.js?v=20261201a"></script>
+  <script src="/shared/js/gs-client.js?v=20261201a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201a"></script>
+  <script src="/core/household/household.js?v=20261201a"></script>
+  <script src="/core/tasks/tasks.js?v=20261201a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -108,7 +108,12 @@
       function memberName(id) {
         var m = state.members.find(function (x) { return x.userId === id; });
         if (!m) return null;
-        return id === state.me.id ? 'You' : m.name;
+        return id === state.me.id ? 'You' : optionLabel(m);
+      }
+      // Advisers show their role, e.g. "Pat (CPA)" (ADR-029).
+      function optionLabel(m) {
+        if (m.userId === state.me.id) return 'Me';
+        return m.role === 'adviser' ? m.name + ' (' + (m.adviserLabel || 'Adviser') + ')' : m.name;
       }
 
       function whoSelect(task) {
@@ -116,7 +121,7 @@
         select.setAttribute('aria-label', 'Assign ' + task.title);
         select.appendChild(new Option('Anyone', ''));
         state.members.forEach(function (m) {
-          select.appendChild(new Option(m.userId === state.me.id ? 'Me' : m.name, m.userId));
+          if (m.assignable || m.userId === task.assigned_to) select.appendChild(new Option(optionLabel(m), m.userId));
         });
         select.value = task.assigned_to || '';
         select.addEventListener('change', async function () {
@@ -159,7 +164,10 @@
         main.appendChild(meta);
         li.appendChild(main);
 
-        if (!done) {
+        if (!done && state.adviser) {
+          // Advisers finish their tasks; they don't reassign or delete them.
+          li.appendChild(el('span', 'gs-icon-btn gs-icon-btn-spacer'));
+        } else if (!done) {
           li.appendChild(whoSelect(task));
           // Adults delete any task; assistants only their own (ADR-026).
           var canDelete = !task.source_module && (GS.household.canEdit(state.ctx) || task.created_by === state.me.id);
@@ -237,10 +245,12 @@
           var ctx = await GS.household.current();
           if (!ctx) { $('household-label').textContent = 'You are not part of a household yet.'; return; }
           state.ctx = ctx;
-          $('household-label').textContent = ctx.name;
+          state.adviser = GS.household.isAdviser(ctx);
+          $('household-label').textContent = state.adviser ? ctx.name + ' · tasks assigned to you' : ctx.name;
+          $('add-panel').hidden = state.adviser;
           state.members = await GS.household.members(ctx.householdId);
           state.members.forEach(function (m) {
-            $('t-who').appendChild(new Option(m.userId === state.me.id ? 'Me' : m.name, m.userId));
+            if (m.assignable) $('t-who').appendChild(new Option(optionLabel(m), m.userId));
           });
           await load();
         } catch (err) {
