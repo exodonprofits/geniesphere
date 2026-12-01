@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Nutrition Genie · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201d" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201e" />
 </head>
 <body data-gs-shell="nutrition">
   <main class="gs-shell">
@@ -13,7 +13,7 @@
       <div>
         <p class="gs-eyebrow"><span data-gs-icon="leaf"></span>Nutrition Genie</p>
         <h1 class="gs-title">Meals for the <em>week</em></h1>
-        <p id="week-label" class="gs-subtitle">Loading your household…</p>
+        <p id="week-label" class="gs-subtitle" data-gs-loading="Couldn’t load your household">Loading your household…</p>
         <div id="week-switch" class="gs-seg" role="group" aria-label="Which week to plan" hidden>
           <button type="button" class="gs-seg-btn" data-week="this" aria-pressed="false">This week</button>
           <button type="button" class="gs-seg-btn" data-week="next" aria-pressed="false">Next week</button>
@@ -145,14 +145,14 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201d"></script>
-  <script src="/shared/js/gs-client.js?v=20261201d"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201d"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201d"></script>
-  <script src="/core/household/household.js?v=20261201d"></script>
-  <script src="/core/ai/ai-gateway.js?v=20261201d"></script>
-  <script src="/modules/grocery/grocery-api.js?v=20261201d"></script>
-  <script src="/modules/nutrition/meal-photo.js?v=20261201d"></script>
+  <script src="/shared/js/app-config.js?v=20261201e"></script>
+  <script src="/shared/js/gs-client.js?v=20261201e"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201e"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201e"></script>
+  <script src="/core/household/household.js?v=20261201e"></script>
+  <script src="/core/ai/ai-gateway.js?v=20261201e"></script>
+  <script src="/modules/grocery/grocery-api.js?v=20261201e"></script>
+  <script src="/modules/nutrition/meal-photo.js?v=20261201e"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -171,7 +171,7 @@
       }
 
       function show(message, isError) {
-        $('status').textContent = message || '';
+        $('status').textContent = (isError ? GS.friendlyError(message) : message) || '';
         $('status').classList.toggle('gs-error', !!isError);
       }
 
@@ -490,6 +490,7 @@
           await openWeek(defaultWeek(now) === 'next' ? state.nextWeek : state.thisWeek);
         } catch (err) {
           show(err.message || 'Could not load Nutrition Genie.', true);
+          GS.shell.loadFailed();
         }
       })();
     })();

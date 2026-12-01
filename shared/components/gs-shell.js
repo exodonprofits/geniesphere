@@ -319,7 +319,23 @@
     if (target && !target.hidden) target.scrollIntoView({ block: 'start' });
   }
 
-  window.GenieSphere.shell = { mount: mount, nav: NAV, icon: icon, fillIcons: fillIcons, revealHash: revealHash };
+  // A page that couldn't load replaces its "Loading…" placeholders (marked
+  // data-gs-loading="text to show instead") and offers a retry next to the
+  // status message, so a dropped connection never looks like a frozen page.
+  function loadFailed() {
+    document.querySelectorAll('[data-gs-loading]').forEach(function (node) {
+      node.textContent = node.getAttribute('data-gs-loading') || 'Couldn’t load';
+    });
+    var status = document.getElementById('status');
+    if (status && !status.querySelector('.gs-retry')) {
+      var retry = el('button', { type: 'button', class: 'gs-link-btn gs-retry', text: 'Try again' });
+      retry.addEventListener('click', function () { location.reload(); });
+      status.appendChild(document.createTextNode(' '));
+      status.appendChild(retry);
+    }
+  }
+
+  window.GenieSphere.shell = { mount: mount, nav: NAV, icon: icon, fillIcons: fillIcons, revealHash: revealHash, loadFailed: loadFailed };
 
   // Fill <span data-gs-icon="cart"></span> placeholders with the shared icons.
   function fillIcons(root) {

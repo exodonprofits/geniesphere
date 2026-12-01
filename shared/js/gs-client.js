@@ -37,6 +37,23 @@
     return client;
   };
 
+  // Plain-language version of a technical error, for status lines. Network
+  // failures, expired sessions and permission refusals get a sentence a
+  // household member can act on; anything else is shown as is.
+  window.GenieSphere.friendlyError = function friendlyError(message) {
+    var text = String((message && message.message) || message || '');
+    if (/failed to fetch|networkerror|load failed|network request failed|fetch failed|err_internet|err_network/i.test(text)) {
+      return 'Can’t reach GenieSphere right now. Check your connection and try again.';
+    }
+    if (/jwt expired|invalid jwt|refresh token|session (has )?expired/i.test(text)) {
+      return 'Your session has expired. Sign in again.';
+    }
+    if (/row-level security|permission denied/i.test(text)) {
+      return 'You don’t have permission to do that in this household.';
+    }
+    return text || 'Something went wrong. Try again.';
+  };
+
   window.GSClient = {
     getAsync: async function getAsync() {
       return window.GenieSphere.getSupabase();

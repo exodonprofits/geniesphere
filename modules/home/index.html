@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Home upkeep · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201d" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201e" />
 </head>
 <body data-gs-shell="home">
   <main class="gs-shell">
@@ -13,7 +13,7 @@
       <div>
         <p class="gs-eyebrow"><span data-gs-icon="wrench"></span>Home Genie</p>
         <h1 class="gs-title">Homes &amp; <em>vehicles</em></h1>
-        <p id="household-label" class="gs-subtitle">Loading…</p>
+        <p id="household-label" class="gs-subtitle" data-gs-loading="Couldn’t load your household">Loading…</p>
         <div id="filter" class="gs-seg" role="group" aria-label="Show" hidden></div>
       </div>
     </header>
@@ -125,12 +125,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201d"></script>
-  <script src="/shared/js/gs-client.js?v=20261201d"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201d"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201d"></script>
-  <script src="/core/household/household.js?v=20261201d"></script>
-  <script src="/modules/home/home-api.js?v=20261201d"></script>
+  <script src="/shared/js/app-config.js?v=20261201e"></script>
+  <script src="/shared/js/gs-client.js?v=20261201e"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201e"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201e"></script>
+  <script src="/core/household/household.js?v=20261201e"></script>
+  <script src="/modules/home/home-api.js?v=20261201e"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -154,7 +154,7 @@
         return span;
       }
       function show(message, isError) {
-        $('status').textContent = message || '';
+        $('status').textContent = (isError ? GS.friendlyError(message) : message) || '';
         $('status').classList.toggle('gs-error', !!isError);
       }
       function frequencySelect(value, label) {
@@ -643,6 +643,7 @@
           GS.shell.revealHash();
         } catch (err) {
           show(err.message || 'Could not load Home Genie.', true);
+          GS.shell.loadFailed();
         }
       })();
     })();

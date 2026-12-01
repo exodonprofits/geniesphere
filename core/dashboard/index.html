@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Dashboard · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201d" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201e" />
 </head>
 <body data-gs-shell="dashboard">
   <main class="gs-shell">
@@ -13,7 +13,7 @@
       <div>
         <p class="gs-eyebrow"><span data-gs-icon="sparkle"></span><span id="today-date">Today</span></p>
         <h1 id="greeting" class="gs-title">Welcome</h1>
-        <p id="household-name" class="gs-subtitle">Loading your household…</p>
+        <p id="household-name" class="gs-subtitle" data-gs-loading="Couldn’t load your household">Loading your household…</p>
       </div>
       <label id="switcher-wrap" class="gs-label" hidden>Household
         <select id="switcher" class="gs-input"></select>
@@ -44,7 +44,7 @@
     <section class="gs-brief" aria-labelledby="brief-heading">
       <div class="gs-brief-main">
         <p id="brief-kicker" class="gs-brief-kicker"><span data-gs-icon="sparkle"></span>Your briefing</p>
-        <h2 id="brief-heading" class="gs-brief-title">Preparing your day…</h2>
+        <h2 id="brief-heading" class="gs-brief-title" data-gs-loading="Your briefing isn’t available right now">Preparing your day…</h2>
         <div id="brief-lines" class="gs-brief-lines"></div>
         <div id="brief-actions" class="gs-row gs-brief-actions"></div>
         <p class="gs-brief-note">Prepared from your household’s tasks and lists · <span id="brief-time">just now</span></p>
@@ -65,17 +65,17 @@
             <p id="today-sub" class="gs-panel-sub">What needs attention in your household</p>
           </div>
         </div>
-        <span id="today-badge" class="gs-pill gs-pill-lg">Checking…</span>
+        <span id="today-badge" class="gs-pill gs-pill-lg" data-gs-loading="Not loaded">Checking…</span>
       </div>
       <div class="gs-split">
         <div id="today-rows"></div>
-        <aside class="gs-split-side" aria-label="Quick status">
+        <div class="gs-split-side" role="group" aria-label="Quick status">
           <p class="gs-side-label">Quick status</p>
           <div id="quick-status" class="gs-stack"></div>
-        </aside>
+        </div>
       </div>
       <div class="gs-panel-foot">
-        <span id="today-foot">Checking your household…</span>
+        <span id="today-foot" data-gs-loading="Couldn’t check your household">Checking your household…</span>
         <a href="/core/tasks/index.html" class="gs-item-action">Open tasks →</a>
       </div>
     </section>
@@ -83,7 +83,7 @@
     <h2 class="gs-section-label">Your Genies</h2>
     <section class="gs-grid">
       <a class="gs-module" href="/modules/grocery/index.html">
-        <span class="gs-module-top"><span class="gs-tile accent" data-gs-icon="cart"></span><span id="grocery-pill" class="gs-pill">…</span></span>
+        <span class="gs-module-top"><span class="gs-tile accent" data-gs-icon="cart"></span><span id="grocery-pill" class="gs-pill" data-gs-loading="—">…</span></span>
         <h3 class="gs-module-name">Grocery Genie</h3>
         <p class="gs-module-desc">One shared shopping list for the whole household, sorted into a trip per store.</p>
         <span class="gs-module-cta">Open list →</span>
@@ -97,7 +97,7 @@
       <a class="gs-module" href="/modules/home/index.html">
         <span class="gs-module-top"><span class="gs-tile accent" data-gs-icon="wrench"></span><span id="home-pill" class="gs-pill">Not set up</span></span>
         <h3 class="gs-module-name">Home Genie</h3>
-        <p class="gs-module-desc">Maintenance that turns into tasks, plus inventory and warranty dates.</p>
+        <p class="gs-module-desc">Upkeep for your homes and vehicles that turns into tasks, plus your vendors and staff.</p>
         <span class="gs-module-cta">Open Home →</span>
       </a>
       <a class="gs-module" href="/modules/benefits/index.html">
@@ -115,11 +115,11 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201d"></script>
-  <script src="/shared/js/gs-client.js?v=20261201d"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201d"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201d"></script>
-  <script src="/core/household/household.js?v=20261201d"></script>
+  <script src="/shared/js/app-config.js?v=20261201e"></script>
+  <script src="/shared/js/gs-client.js?v=20261201e"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201e"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201e"></script>
+  <script src="/core/household/household.js?v=20261201e"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -129,7 +129,7 @@
       function db() { return GS.getSupabase(); }
 
       function show(message, isError) {
-        status.textContent = message || '';
+        status.textContent = (isError ? GS.friendlyError(message) : message) || '';
         status.classList.toggle('gs-error', !!isError);
       }
 
@@ -584,6 +584,7 @@
           });
         } catch (err) {
           show(err.message || 'Could not load the dashboard.', true);
+          GS.shell.loadFailed();
         }
       })();
     })();

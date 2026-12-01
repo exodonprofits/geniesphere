@@ -63,7 +63,7 @@
     return s;
   }
   function show(message, isError) {
-    $('status').textContent = message || '';
+    $('status').textContent = (isError ? window.GenieSphere.friendlyError(message) : message) || '';
     $('status').classList.toggle('gs-error', !!isError);
   }
   function shortDate(d) {
@@ -733,6 +733,7 @@
       await reload();
     } catch (err) {
       show(err.message || 'Could not load Benefits.', true);
+      window.GenieSphere.shell.loadFailed();
     }
   })();
 })();

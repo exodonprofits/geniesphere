@@ -272,3 +272,28 @@ Settings shows an "Activity" panel (owner and adults) grouped by day, filterable
 Each step links to the right page section (`GS.shell.revealHash`). The card shows progress, highlights the next step, and disappears once every step is done. "Hide for now" saves `household_member_prefs.setup_hidden_at` (0023) for that person and household, so it stays hidden on every device. Assistants and advisers never see the card.
 
 **Reason:** GenieSphere is sold as a done-for-you setup. A new household should look set up within minutes, and the features of the last releases (vendors, stores, advisers, the briefing) need to be easy to discover.
+
+## ADR-035 — Recurring household tasks (routines)
+
+**Decision:** Migration 0024 adds `household_routines`, schedules that put one ordinary household task on the list on its due day. These are chores such as "Trash out every Tuesday" or "Pay the pool service on the 1st". The design reuses Home upkeep's pattern (ADR-018): tasks carry `source_module 'routine'` and `source_ref 'routine:<id>'`, so they appear in Tasks, the morning briefing and the activity log without special cases.
+
+Owner decisions 2026-12-01:
+- **Appears on the due day**, not ahead. `routine_sync()` runs on every routine change and daily by pg_cron at 10:01 UTC, before 6 AM Chicago, so the briefing includes the day's routines.
+- **One open at a time.** An undone routine task stays overdue. Finishing it schedules the next occurrence after the later of the day it was done and its due day. Undo puts the routine back on that day. Nothing piles up.
+- **Owners and adults** create, change and stop routines. Everyone in the household sees them and completes their tasks. Advisers can be assigned one but don't see routines.
+- **Schedules:** every day; weekly on chosen weekdays; every 2 weeks on chosen weekdays (weeks counted from the Monday of the schedule's start); monthly on the 1st–28th or the last day. `gs_routine_next()` holds all date rules and is unit-tested on fixed dates.
+- **Changes follow through.** Renaming or reassigning a routine updates its open task; a new schedule replaces it; stopping removes it.
+- **Notifications:** a routine's task appearing notifies nobody, since the assignee expects it and the briefing shows it. Reassigning one notifies, as for any task. `notify_task_assigned` is redefined from 0019 with that one rule.
+
+**Reason:** Delegating routine work to a house manager is the most common daily need of the target households, and until now only home upkeep could repeat.
+
+## ADR-036 — Quality conventions: readable errors, failed loads, contrast
+
+**Decision** (quality pass, 2026-12-01). An automated audit (axe-core, WCAG 2.1 AA plus best practices) ran over all 11 pages at 390 px and 1280 px as owner, assistant and adviser, with an empty household and with every request failing. It led to three conventions:
+- **Errors in plain language.** `GenieSphere.friendlyError()` (`shared/js/gs-client.js`) turns network failures, expired sessions and permission refusals into a sentence a household member can act on. Every page's status line uses it, auth pages included.
+- **A failed load never looks frozen.** Loading placeholders carry `data-gs-loading="<text if it fails>"`. A page whose first load fails calls `GS.shell.loadFailed()`, which swaps them and adds **Try again** to the status line.
+- **Contrast.** `--gs-muted-2` is now `#646E8C`, which is 4.6:1 on `#F0F4FF` and 5.1:1 on white. It was `#8C96B3` (2.7:1) and used for phone tab labels, pills, group labels and done items.
+
+Also from the pass: the dashboard's quick-status `<aside>` became a labelled group (it was a landmark nested inside `main`). The Home Genie tile no longer promises inventory and warranty dates, which don't exist. `docs/FIRST-WEEK-SCRIPT.md` gives a pilot household a 7-day script.
+
+**Reason:** CLAUDE.md sets a premium quality bar: phone-first, polished, no console errors. A dropped connection or low-contrast text is the first thing a premium customer notices.
