@@ -194,6 +194,52 @@ ${button("Open tasks", o.link)}`;
   return { subject, text, html: frame({ preheader: pre, siteUrl: o.siteUrl, body, footer }) };
 }
 
+// Morning briefing (gs-notify, ADR-032): built by _shared/briefing.js.
+export function briefingEmail(o: {
+  name?: string | null; householdName: string; dateLabel: string;
+  b: { overdue: DigestTask[]; today: DigestTask[]; benefits: string[]; dinner: string | null; grocery: number; quiet: boolean; subject: string; more: number };
+  link: string; prefsLink: string; email: string; siteUrl: string;
+}): Email {
+  const b = o.b;
+  function rows(tasks: DigestTask[], tone: string) {
+    return tasks.map((t) => `<tr><td style="padding:11px 0;border-top:1px solid ${BRAND.border};">
+<p style="margin:0;font-size:15px;line-height:22px;font-weight:700;color:${BRAND.ink};">${esc(t.title)}</p>
+<p style="margin:2px 0 0;font-size:13px;line-height:19px;color:${tone};">${esc(t.due)}${t.who ? ` · ${esc(t.who)}` : ""}${t.source ? ` · ${esc(t.source)}` : ""}</p>
+</td></tr>`).join("");
+  }
+  function section(label: string, inner: string, tone: string) {
+    return `<p style="margin:22px 0 4px;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:${tone};">${esc(label)}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${inner}</table>`;
+  }
+  const hello = o.name ? `Good morning, ${o.name}.` : "Good morning.";
+  const intro = b.quiet ? `Nothing is overdue or due today at ${o.householdName}.` : `Here’s what needs you today at ${o.householdName}.`;
+  const also: string[] = [];
+  if (b.dinner) also.push(`Tonight: ${b.dinner}`);
+  if (b.grocery) also.push(`${b.grocery} on the grocery list`);
+  const benefitRows = b.benefits.map((t) => `<tr><td style="padding:11px 0;border-top:1px solid ${BRAND.border};font-size:14px;line-height:21px;color:${BRAND.ink};">${esc(t)}</td></tr>`).join("");
+  const body = `
+<p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:${BRAND.accent};">${esc(o.dateLabel)}</p>
+<h1 style="margin:0 0 20px;font-family:Georgia,'Times New Roman',serif;font-size:30px;line-height:36px;font-weight:normal;color:${BRAND.ink};">Your morning briefing</h1>
+<p style="margin:0 0 6px;font-size:16px;line-height:25px;">${esc(hello)}</p>
+<p style="margin:0;font-size:16px;line-height:25px;">${esc(intro)}</p>
+${b.overdue.length ? section("Overdue · " + b.overdue.length, rows(b.overdue, "#B42318"), "#B42318") : ""}
+${b.today.length ? section("Due today · " + b.today.length, rows(b.today, BRAND.accent), BRAND.accent) : ""}
+${b.more ? `<p style="margin:10px 0 0;font-size:13px;color:${BRAND.muted};">And ${b.more} more on the Tasks page.</p>` : ""}
+${benefitRows ? section("Your benefits · only you see this", benefitRows, BRAND.ink) : ""}
+${also.length ? infoBox(esc(also.join(" · "))) : ""}
+${button("Open GenieSphere", o.link)}`;
+  const footer = `Sent each morning to ${esc(o.email)} because you turned on the morning briefing for ${esc(o.householdName)}. Nothing due, no email. <a href="${esc(o.prefsLink)}" style="color:${BRAND.muted};">Turn it off</a>.<br><br>GenieSphere · geniesphere.com`;
+  const line = (t: DigestTask) => `- ${t.title} (${t.due}${t.who ? ", " + t.who : ""})`;
+  const text = [hello, "", intro, "",
+    ...(b.overdue.length ? ["OVERDUE", ...b.overdue.map(line), ""] : []),
+    ...(b.today.length ? ["DUE TODAY", ...b.today.map(line), ""] : []),
+    ...(b.more ? [`And ${b.more} more on the Tasks page.`, ""] : []),
+    ...(b.benefits.length ? ["YOUR BENEFITS (only you see this)", ...b.benefits.map((t) => "- " + t), ""] : []),
+    ...(also.length ? [also.join(" · "), ""] : []),
+    `Open GenieSphere: ${o.link}`, "", `Turn off the morning briefing: ${o.prefsLink}`].join("\n");
+  return { subject: b.subject, text, html: frame({ preheader: b.quiet ? "Nothing due today." : b.subject.replace(/^Today: /, ""), siteUrl: o.siteUrl, body, footer }) };
+}
+
 // Sends one email. Never throws: returns { sent: false, reason } so callers
 // can fall back (e.g. show the invitation link to copy).
 export async function sendEmail(to: string, mail: Email): Promise<{ sent: boolean; reason?: string; via?: string }> {

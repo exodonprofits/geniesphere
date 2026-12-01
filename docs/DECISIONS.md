@@ -236,3 +236,15 @@ The Home page shows a "Vendors & staff" panel with Call, Text and Email buttons 
 Settings shows an "Activity" panel (owner and adults) grouped by day, filterable by person or GenieSphere, 30 at a time. Service: `core/activity/activity.js` (Core: permissions and audit are shared by every module).
 
 **Reason:** Advisers (ADR-029) and assistants (ADR-026) now act in the household. The research (`docs/RESEARCH-VALIDATION-GENIESPHERE-PRIVATE-001-RESULT.md`) lists an audit log as a Core capability premium households expect before handing out access; being able to answer "who changed this" makes delegation safe. Logging reads is out of scope at this tier.
+
+## ADR-032 — Morning briefing email
+
+**Decision:** Each member can switch on a short morning email per household (migration 0022, `gs-notify`). Owner decisions 2026-12-01:
+- **Off by default.** Nobody gets a new daily email until they switch it on in Notifications; the weekly summary is unchanged.
+- **Time:** each person picks around 6, 7, 8 or 9 AM Central (default 7). `gs-notify`, already run by pg_cron every 5 minutes, sends briefings due in the current Chicago hour; `gs_notify_claim_briefing` (service role only) claims one per member, household and day, so a missed run is caught within the hour and nobody gets two.
+- **Quiet days are skipped:** no email when nothing is overdue, due today or ending soon. "Send today's briefing" on the Notifications page always sends, as a preview (same 10-minute limit as the summary test).
+- **Contents** (`supabase/functions/_shared/briefing.js`, pure, unit-tested): tasks overdue or due today that are the member's own or unassigned (an adviser's own only, nothing after their access ends); tonight's dinner from this week's meal plan; the grocery count; and, in the card owner's own email only, their Benefits reminders (credits ending soon, renewals), by the same rules as the Benefits page. Advisers get no dinner, grocery or Benefits lines. No AI: the lines are rules, like the dashboard's briefing card, which stays as is.
+
+**ADR-027 addendum (2026-12-01):** Benefits reminders may now be emailed, but only in the card owner's own morning briefing, under "Your benefits · only you see this", and only if they switched the briefing on. Nobody else's email ever includes them.
+
+**Reason:** The research's core promise is an attention briefing: one short, trustworthy list of what needs the owner today. Email reaches the owner without opening the app; opt-in and skipping quiet days keep it from becoming noise.
