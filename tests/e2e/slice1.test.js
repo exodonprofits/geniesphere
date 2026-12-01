@@ -316,6 +316,31 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().users.find(x => x.email === 'lan@example.com').password), 'new phrase 2026');
   step('forgot password: reset email requested from login; expired link refused; new password saved');
 
+  // Bot check on Forgot password once a Turnstile site key is set (stubbed widget, no network).
+  const ctx2 = await browser.newContext();
+  const p2 = await ctx2.newPage();
+  await p2.route('**/shared/vendor/supabase.min.js', r => r.fulfill({ path: FAKE, contentType: 'application/javascript' }));
+  await p2.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, r => r.fulfill({ body: '', contentType: 'text/css' }));
+  await p2.route(/^https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/, r => r.fulfill({ contentType: 'application/javascript',
+    body: 'window.turnstile = { render: function (el, o) { window.__ts = o; var b = document.createElement("button"); b.type = "button"; b.id = "ts-solve"; b.textContent = "I am human"; b.onclick = function () { o.callback("tok-1"); }; el.appendChild(b); return "w1"; }, reset: function () { window.__tsReset = (window.__tsReset || 0) + 1; } }; window.__gsTurnstileReady();' }));
+  await p2.addInitScript(() => { window.GS_TURNSTILE_SITE_KEY = '0x4AAAAtest'; });
+  await p2.goto(BASE + '/core/auth/forgot.html?email=lan@example.com');
+  await p2.waitForSelector('#captcha:not([hidden]) #ts-solve');
+  assert.strictEqual(await p2.evaluate(() => window.__ts.sitekey + '/' + window.__ts.action), '0x4AAAAtest/reset');
+  await p2.click('#submit');
+  assert.match(await p2.textContent('#status'), /Complete the security check first/);
+  await p2.click('#ts-solve');
+  await p2.evaluate(() => { const f = window.GenieSphere.getSupabase().functions.invoke; window.__bodies = []; window.GenieSphere.getSupabase().functions.invoke = function (n, o) { window.__bodies.push(o.body); return f.call(this, n, o); }; });
+  await p2.click('#submit');
+  await p2.waitForSelector('#sent:not([hidden])');
+  assert.deepStrictEqual(await p2.evaluate(() => window.__bodies), [{ email: 'lan@example.com', captchaToken: 'tok-1' }]);
+  // Sign-in shows no widget while Supabase's captcha switch is off.
+  await p2.goto(BASE + '/core/auth/login.html');
+  await p2.waitForSelector('#login-form');
+  assert.strictEqual(await p2.isVisible('#captcha'), false, 'no bot check on sign-in until captchaOnSignIn');
+  await ctx2.close();
+  step('Turnstile: forgot password waits for the bot check and sends its token; sign-in unchanged while the switch is off');
+
   // Back to the owner for the remaining steps.
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.session = { user: { id: 'u1', email: 'jimmy@example.com' } }; window.__fakeDb.save(d); });
   step('invite: owner creates a one-time link, invitee sets a password and joins as member; link cannot be reused');
@@ -382,6 +407,23 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.click('.gs-genie-card-done button:has-text("Undo")');
   await page.waitForFunction(() => !window.__fakeDb.load().household_tasks.some(t => t.title === 'Genie test task'));
   step('Genie: proposals save only on Approve, and Undo removes them');
+
+  // Genie routine: saved only on Approve as an active routine; Undo stops it.
+  await page.evaluate(() => { window.GenieSphere.ai.request = async () => ({ ok: true, usage: { today: 1, limit: 30 }, result: { reply: 'Tap Approve.', proposals: [{ type: 'routine.add', title: 'Genie bins out', kind: 'weekly', weekdays: [5, 2], monthDay: null, assignee: null, schedule: 'Every Tue and Fri' }] } }); });
+  await page.fill('#genie-chat .gs-genie-input', 'bins every tuesday and friday');
+  await page.press('#genie-chat .gs-genie-input', 'Enter');
+  await page.waitForSelector('.gs-genie-card-routine-add');
+  assert.strictEqual(await page.textContent('.gs-genie-card-routine-add .gs-genie-card-meta'), 'Every Tue and Fri · Anyone');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_routines.some(r => r.title === 'Genie bins out')), false, 'no routine before Approve');
+  await page.click('.gs-genie-card-routine-add button:has-text("Approve")');
+  await page.waitForSelector('.gs-genie-card-routine-add.gs-genie-card-done');
+  assert.match(await page.textContent('.gs-genie-card-routine-add .gs-genie-card-ok'), /Routine added: every Tue and Fri/);
+  const genieRoutine = await page.evaluate(() => window.__fakeDb.load().household_routines.find(r => r.title === 'Genie bins out'));
+  assert.ok(genieRoutine && genieRoutine.active !== false && genieRoutine.kind === 'weekly', 'routine saved');
+  assert.deepStrictEqual(genieRoutine.weekdays.slice().sort(), [2, 5]);
+  await page.click('.gs-genie-card-routine-add button:has-text("Undo")');
+  await page.waitForFunction(() => window.__fakeDb.load().household_routines.find(r => r.title === 'Genie bins out').active === false);
+  step('Genie: a routine proposal saves only on Approve; Undo stops it');
 
   // Floating Genie: opens over any page, approving refreshes the page underneath.
   await page.goto(BASE + '/modules/grocery/index.html');
@@ -578,6 +620,14 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.waitForSelector('#routines-panel:not([hidden])');
   assert.strictEqual(await page.isVisible('#routine-add'), false, 'assistant: sees routines but cannot add one');
   assert.strictEqual(await page.$$eval('#routines button', els => els.length), 0, 'assistant: cannot edit or stop routines');
+  await page.goto(BASE + '/core/genie/index.html');
+  await page.waitForSelector('#genie-chat .gs-genie-send:not([disabled])');
+  await page.evaluate(() => { window.GenieSphere.ai.request = async () => ({ ok: true, usage: { today: 3, limit: 30 }, result: { reply: 'Tap Approve.', proposals: [{ type: 'routine.add', title: 'Assistant routine', kind: 'daily', weekdays: null, monthDay: null, assignee: null, schedule: 'Every day' }] } }); });
+  await page.fill('#genie-chat .gs-genie-input', 'daily routine please');
+  await page.press('#genie-chat .gs-genie-input', 'Enter');
+  await page.click('.gs-genie-card-routine-add button:has-text("Approve")');
+  await page.waitForFunction(() => /Only an adult in the household can add routines/.test(document.querySelector('.gs-genie-card-routine-add .gs-genie-card-note').textContent));
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_routines.some(r => r.title === 'Assistant routine')), false);
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find(m => m.user_id === 'u1' && m.household_id === 'h1').role = 'owner'; window.__fakeDb.save(d); });
   step('assistant role: Home, Nutrition and Settings hide what an assistant cannot change');
 

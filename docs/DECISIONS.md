@@ -297,3 +297,28 @@ Owner decisions 2026-12-01:
 Also from the pass: the dashboard's quick-status `<aside>` became a labelled group (it was a landmark nested inside `main`). The Home Genie tile no longer promises inventory and warranty dates, which don't exist. `docs/FIRST-WEEK-SCRIPT.md` gives a pilot household a 7-day script.
 
 **Reason:** CLAUDE.md sets a premium quality bar: phone-first, polished, no console errors. A dropped connection or low-contrast text is the first thing a premium customer notices.
+
+## ADR-037 — Bot check on signed-out forms (Cloudflare Turnstile); Genie proposes routines
+
+**Decision (bot check):** GenieSphere's signed-out forms use Cloudflare Turnstile (free, no puzzles for most people, no ad tracking).
+
+- `core/auth/captcha.js` renders the widget only when `GenieSphereConfig.turnstileSiteKey` is set. With no key, it does nothing.
+- Forgot password sends the token as `captchaToken`. `gs-password-reset` checks it with Cloudflare's `siteverify` before any account lookup, but only when the Edge Function secret `TURNSTILE_SECRET_KEY` is set. When the secret is missing, it doesn't check.
+- Order of enabling: put the site key in `app-config.js` and deploy the site first, then set the secret. If the secret is set first, every reset request is refused.
+- Supabase Auth's own captcha switch (Authentication › Attack Protection) stays **off**. It is project-wide, and Voyage Genie, Mail Vault and the posting product share this project and send no token. Sign-in therefore shows no widget: Supabase ignores a token while the switch is off, so the widget would check nothing.
+- The code is ready for the switch. Setting `captchaOnSignIn: true` in `app-config.js` makes sign-in render the widget and send `options.captchaToken`. Turn it on together with the switch, once the other apps have moved off this project or send tokens too.
+- Until then, sign-in is protected by Supabase Auth's rate limits.
+
+**Decision (Genie routines):** Genie sees the household's active routines in its context, as title, schedule, who and next due. It can propose `routine.add` (title, kind, weekdays, monthDay, assignee).
+
+- The gateway rebuilds each proposal from validated fields:
+  - Day names are normalised to 0–6.
+  - Monthly days 29–31 become "last day".
+  - A proposal whose title matches an existing routine is dropped.
+- The browser saves the routine on Approve with `GS.tasks.saveRoutine`, under the person's own RLS. Only owners and adults can add routines; anyone else sees "Only an adult in the household can add routines."
+- Undo stops the routine.
+- Genie cannot change or stop routines. It points people to Tasks › Routines.
+
+**Not done (HSTS, ADR-024):** `max-age` stays at 1 day. The certificate was issued on or about 2026-11-30. AutoSSL renews a 90-day Let's Encrypt certificate about 30 days before it expires, so the first renewal is due around late January 2027. Raise the value to `31536000` only after that renewal has happened.
+
+**Reason:** Forgot password is the one public form that triggers email, so it is the abuse path that matters. The Supabase switch would break three other live apps.

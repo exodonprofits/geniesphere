@@ -32,6 +32,7 @@
   };
   var KIND = {
     'task.add': ['list', 'New task'], 'task.assign': ['list', 'Assign'],
+    'routine.add': ['clock', 'New routine'],
     'grocery.add': ['cart', 'Grocery list'], 'draft': ['mail', 'Draft']
   };
 
@@ -131,6 +132,9 @@
       } else if (p.type === 'task.assign') {
         card.appendChild(el('p', 'gs-genie-card-title', p.title));
         card.appendChild(el('p', 'gs-genie-card-meta', 'Give it to ' + p.assignee));
+      } else if (p.type === 'routine.add') {
+        card.appendChild(el('p', 'gs-genie-card-title', p.title));
+        card.appendChild(el('p', 'gs-genie-card-meta', GS.tasks.routineLabel({ kind: p.kind, weekdays: p.weekdays, month_day: p.monthDay }) + ' · ' + (p.assignee || 'Anyone')));
       } else if (p.type === 'grocery.add') {
         var ul = el('ul', 'gs-genie-card-items');
         (p.items || []).forEach(function (it) { ul.appendChild(el('li', null, it.name + (it.quantity ? ' · ' + it.quantity : ''))); });

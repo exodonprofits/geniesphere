@@ -11,8 +11,15 @@
 // email per account every 5 minutes (time kept in app_metadata), so the form
 // can't be used to flood someone's inbox.
 //
+// Bot check (ADR-037): when the Edge Function secret TURNSTILE_SECRET_KEY is
+// set, a request must carry a Cloudflare Turnstile token (captchaToken) that
+// Cloudflare confirms, or it is refused before any lookup. Unset = no check.
+// Set the site key in shared/js/app-config.js (and deploy the site) first, or
+// every reset request is refused.
+//
 // Project: GenieSphere (nxgtefbqizvihwikqnaw). Secrets: SUPABASE_URL,
-// SUPABASE_SERVICE_ROLE_KEY (auto-provided); SMTP_* (see _shared/email.ts).
+// SUPABASE_SERVICE_ROLE_KEY (auto-provided); SMTP_* (see _shared/email.ts);
+// TURNSTILE_SECRET_KEY (optional).
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { resetEmail, sendEmail, siteUrlFrom } from "../_shared/email.ts";
@@ -28,14 +35,40 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...CORS } });
 }
 
+// true = passed (or no check configured); false = refused.
+async function humanCheck(req: Request, token: unknown): Promise<boolean> {
+  const secret = Deno.env.get("TURNSTILE_SECRET_KEY");
+  if (!secret) return true;
+  if (typeof token !== "string" || !token || token.length > 2048) return false;
+  const form = new FormData();
+  form.append("secret", secret);
+  form.append("response", token);
+  const ip = req.headers.get("cf-connecting-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+  if (ip) form.append("remoteip", ip);
+  try {
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST", body: form, signal: AbortSignal.timeout(10_000),
+    });
+    const out = await res.json();
+    if (!out?.success) console.log("[gs-password-reset] captcha refused", JSON.stringify(out?.["error-codes"] || []));
+    return !!out?.success;
+  } catch (err) {
+    console.error("[gs-password-reset] siteverify:", (err as Error).message);
+    return false;
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
 
-  let body: { email?: unknown };
+  let body: { email?: unknown; captchaToken?: unknown };
   try { body = await req.json(); } catch { return json({ ok: false, error: "Invalid request." }, 400); }
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase().slice(0, 254) : "";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ ok: false, error: "Enter a valid email address." }, 400);
+  if (!(await humanCheck(req, body.captchaToken))) {
+    return json({ ok: false, error: "The security check didn’t go through. Complete it again, then retry." }, 400);
+  }
 
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
   const done = () => json({ ok: true });
