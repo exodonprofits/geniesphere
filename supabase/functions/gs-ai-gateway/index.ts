@@ -395,7 +395,32 @@ interface GenieCtx {
   members: { userId: string; name: string }[];
   tasks: { ref: string; id: string; title: string; due: string | null; who: string | null }[];
   groceryNames: Set<string>;
+  routineTitles: Set<string>;
   text: string;
+}
+
+// Routines (ADR-035): weekdays 0 = Sunday … 6 = Saturday; month_day 0 = last day.
+const DAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const ROUTINE_KINDS = ["daily", "weekly", "biweekly", "monthly"];
+function ordinal(n: number): string {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+function routineLabel(kind: string, weekdays: number[] | null, monthDay: number | null): string {
+  const names = (weekdays || []).slice().sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => DAY_ABBR[d]);
+  const list = names.length === 7 ? "day" : names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0] || "";
+  if (kind === "daily") return "Every day";
+  if (kind === "weekly") return "Every " + list;
+  if (kind === "biweekly") return "Every 2 weeks on " + (list === "day" ? "every day" : list);
+  if (kind === "monthly") return monthDay === 0 ? "Monthly on the last day" : "Monthly on the " + ordinal(monthDay || 1);
+  return "";
+}
+// "Tue", "tuesday", 2 -> 2; anything else -> null.
+function weekdayOf(v: unknown): number | null {
+  if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 6) return v;
+  const k = String(v ?? "").trim().toLowerCase().slice(0, 3);
+  const i = DAY_ABBR.findIndex((d) => d.toLowerCase() === k);
+  return i === -1 ? null : i;
 }
 
 function lines(v: unknown, max: number): string {
@@ -427,7 +452,7 @@ function genieToday(v: unknown): string {
 
 async function genieContext(admin: any, householdId: string, today: string): Promise<GenieCtx> {
   const weekAgo = addDays(today, -7);
-  const [mem, tasks, assets, upkeep, lists, plans, vendors] = await Promise.all([
+  const [mem, tasks, assets, upkeep, lists, plans, vendors, routines] = await Promise.all([
     admin.from("household_members").select("user_id, display_name, email").eq("household_id", householdId).order("created_at"),
     admin.from("household_tasks").select("id, title, due_at, assigned_to").eq("household_id", householdId)
       .is("completed_at", null).order("due_at", { ascending: true, nullsFirst: false }).limit(60),
@@ -439,8 +464,10 @@ async function genieContext(admin: any, householdId: string, today: string): Pro
       .gte("week_start", weekAgo).order("week_start", { ascending: false }).limit(1),
     // Names and trades only (ADR-030): never phone numbers, emails or notes.
     admin.from("household_vendors").select("id, kind, name, trade").eq("household_id", householdId).eq("active", true).order("name").limit(40),
+    admin.from("household_routines").select("title, kind, weekdays, month_day, next_due, assigned_to").eq("household_id", householdId)
+      .eq("active", true).order("next_due").limit(30),
   ]);
-  for (const r of [mem, tasks, assets, upkeep, lists, plans, vendors]) if (r.error) throw new Error("context " + r.error.message);
+  for (const r of [mem, tasks, assets, upkeep, lists, plans, vendors, routines]) if (r.error) throw new Error("context " + r.error.message);
   const vendorName: Record<string, string> = {};
   for (const v of vendors.data || []) vendorName[v.id] = str(v.name, 60);
 
@@ -470,6 +497,8 @@ async function genieContext(admin: any, householdId: string, today: string): Pro
     `- ${a.kind}: ${str(a.name, 60)}${a.kind === "vehicle" && a.usage === "business" ? " (business" + (a.owner_label ? ", " + str(a.owner_label, 60) : "") + ")" : ""}`).join("\n") : "none"));
   out.push(`Upkeep schedule (title | next due | repeats | for | done by):\n` + ((upkeep.data || []).length ? (upkeep.data || []).map((u: any) =>
     `- ${str(u.title, 120)} | ${u.next_due} | every ${u.every_days} days | ${(u.asset_id && assetName[u.asset_id]) || "household"} | ${(u.vendor_id && vendorName[u.vendor_id]) || "not set"}`).join("\n") : "none"));
+  out.push(`Routines (repeating chores; each keeps one open task) (title | schedule | assigned to | next due):\n` + ((routines.data || []).length ? (routines.data || []).map((r: any) =>
+    `- ${str(r.title, 120)} | ${routineLabel(r.kind, r.weekdays, r.month_day)} | ${nameOf(r.assigned_to) || "anyone"} | ${r.next_due}`).join("\n") : "none"));
   out.push(`Vendors and staff (name | trade or role):\n` + ((vendors.data || []).length ? (vendors.data || []).map((v: any) =>
     `- ${str(v.name, 60)} | ${str(v.trade, 40) || (v.kind === "staff" ? "staff" : "vendor")}`).join("\n") : "none"));
   out.push(`Grocery list (not yet bought): ` + (grocery.length ? grocery.map((g) => g.name + (g.quantity ? " (" + g.quantity + ")" : "")).join(", ") : "empty"));
@@ -478,7 +507,8 @@ async function genieContext(admin: any, householdId: string, today: string): Pro
   out.push(`Meal plan for the week of ${plan?.week_start || "-"}:\n` + (days.length ? days.slice(0, 7).map((d: any) =>
     `- ${str(d?.label, 12)}: ` + (Array.isArray(d?.meals) ? d.meals : []).slice(0, 4).map((m: any) => `${str(m?.mealType, 12)} ${str(m?.title, 80)}`).join("; ")).join("\n") : "none saved"));
 
-  return { today, members, tasks: taskRows, groceryNames: new Set(grocery.map((g) => normKey(g.name))), text: out.join("\n\n") };
+  return { today, members, tasks: taskRows, groceryNames: new Set(grocery.map((g) => normKey(g.name))),
+    routineTitles: new Set((routines.data || []).map((r: any) => normKey(str(r.title, 120)))), text: out.join("\n\n") };
 }
 
 function geniePrompt(ctx: GenieCtx): string {
@@ -489,11 +519,13 @@ What you can do: answer from the household data below, and propose actions. The 
 Proposal types (the only ones allowed):
 - {"type":"task.add","title":"short imperative title","dueDate":"YYYY-MM-DD or null","assignee":"member name or null"}
 - {"type":"task.assign","ref":"T3","assignee":"member name"}   (assign an existing open task by its ref)
+- {"type":"routine.add","title":"short imperative title","kind":"daily|weekly|biweekly|monthly","weekdays":["Mon","Thu"],"monthDay":1,"assignee":"member name or null"}   (a chore that repeats; weekdays for weekly/biweekly only, monthDay 1-28 or 0 for the last day for monthly only)
 - {"type":"grocery.add","items":[{"name":"item","quantity":"amount or empty"}]}
 - {"type":"draft","channel":"text|email","to":"who: a vendor or staff name from the list, or e.g. 'the plumber' (no phone numbers or emails)","subject":"email only","body":"the message"}   (the person copies it and sends it themselves)
 
 Rules:
 - Before proposing task.add, check the open tasks. If a matching task already exists, do not add it again: mention it by title and, if useful, propose task.assign for it.
+- When something should repeat ("every Tuesday", "each month"), propose routine.add, not task.add. Check the routines first and don't add one that already exists. You can't change or stop a routine: say it's done under Tasks, Routines.
 - Use only member names from the list. Use dates on or after today. Vendors and staff are not members: never assign them tasks; address drafts to them by name. Keep proposals to what was asked; at most ${GENIE_MAX_PROPOSALS}.
 - Do not add grocery items that are already on the list.
 - Never claim you did something: you only suggest. Say "Tap Approve to add it" style wording when you propose.
@@ -544,6 +576,24 @@ function cleanGenieAnswer(raw: any, ctx: GenieCtx) {
       if (!t || !who) { dropped.push("task.assign:unknown"); continue; }
       if (t.who === who) { dropped.push("task.assign:same"); continue; }
       proposals.push({ type, taskId: t.id, title: t.title, assignee: who });
+    } else if (type === "routine.add") {
+      const title = str(p.title, 120);
+      const kind = ROUTINE_KINDS.includes(String(p.kind)) ? String(p.kind) : "";
+      if (!title || !kind) { dropped.push("routine.add:invalid"); continue; }
+      if (ctx.routineTitles.has(normKey(title))) { dropped.push("routine.add:duplicate"); continue; }
+      let weekdays: number[] | null = null;
+      let monthDay: number | null = null;
+      if (kind === "weekly" || kind === "biweekly") {
+        weekdays = [...new Set((Array.isArray(p.weekdays) ? p.weekdays : [p.weekdays]).slice(0, 7).map(weekdayOf)
+          .filter((d): d is number => d !== null))].sort((a, b) => a - b);
+        if (!weekdays.length) { dropped.push("routine.add:days"); continue; }
+      } else if (kind === "monthly") {
+        const n = Number(p.monthDay);
+        if (!Number.isInteger(n) || n < 0 || n > 31) { dropped.push("routine.add:day"); continue; }
+        monthDay = n > 28 ? 0 : n;   // the 29th-31st don't exist every month: use the last day
+      }
+      ctx.routineTitles.add(normKey(title));
+      proposals.push({ type, title, kind, weekdays, monthDay, assignee: memberName(p.assignee), schedule: routineLabel(kind, weekdays, monthDay) });
     } else if (type === "grocery.add") {
       const seen = new Set<string>();
       const items = (Array.isArray(p.items) ? p.items : []).slice(0, 20)

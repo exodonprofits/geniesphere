@@ -1,8 +1,9 @@
 /**
  * Account self-service (Core): password reset by email.
  *
- *   await GenieSphere.account.requestPasswordReset(email)
- *     // always resolves the same way whether or not the email has an account
+ *   await GenieSphere.account.requestPasswordReset(email, captchaToken?)
+ *     // always resolves the same way whether or not the email has an account;
+ *     // captchaToken from GenieSphere.captcha (core/auth/captcha.js), when it is on
  *   await GenieSphere.account.setNewPassword(password)
  *     // on /core/auth/reset.html, after the emailed link signed the user in
  *
@@ -14,8 +15,10 @@
   window.GenieSphere = window.GenieSphere || {};
 
   window.GenieSphere.account = {
-    async requestPasswordReset(email) {
-      var result = await window.GenieSphere.getSupabase().functions.invoke('gs-password-reset', { body: { email: email } });
+    async requestPasswordReset(email, captchaToken) {
+      var body = { email: email };
+      if (captchaToken) body.captchaToken = captchaToken;
+      var result = await window.GenieSphere.getSupabase().functions.invoke('gs-password-reset', { body: body });
       if (result.error) {
         if (result.error.name === 'FunctionsFetchError') throw new Error('Could not reach GenieSphere. Check your connection and try again.');
         var message = 'Something went wrong. Try again.';

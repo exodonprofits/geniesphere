@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Sign in · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201e" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201f" />
 </head>
 <body class="gs-auth-page">
   <main class="gs-auth">
@@ -38,6 +38,7 @@
           <div class="gs-auth-row">
             <a href="/core/auth/forgot.html" id="forgot-link" class="gs-auth-link">Forgot password?</a>
           </div>
+          <div id="captcha" class="gs-captcha" hidden></div>
           <button id="submit" class="gs-btn gs-btn-primary gs-btn-block" type="submit">Sign in</button>
           <p id="status" class="gs-status" role="status"></p>
         </form>
@@ -47,9 +48,10 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201e"></script>
-  <script src="/shared/js/gs-client.js?v=20261201e"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201e"></script>
+  <script src="/shared/js/app-config.js?v=20261201f"></script>
+  <script src="/shared/js/gs-client.js?v=20261201f"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201f"></script>
+  <script src="/core/auth/captcha.js?v=20261201f"></script>
   <script>
     (function () {
       // Only same-site paths are allowed as a post-login destination.
@@ -74,6 +76,10 @@
         if (typed) { e.preventDefault(); window.location.href = '/core/auth/forgot.html?email=' + encodeURIComponent(typed); }
       });
 
+      // Off until Supabase Auth's captcha switch is on (app-config.js captchaOnSignIn).
+      var check = window.GenieSphereConfig.captchaOnSignIn
+        ? window.GenieSphere.captcha.mount(document.getElementById('captcha'), 'login')
+        : { enabled: false, token: function () { return null; }, reset: function () {} };
       var form = document.getElementById('login-form');
       var status = document.getElementById('status');
       var submit = document.getElementById('submit');
@@ -92,14 +98,18 @@
         var email = document.getElementById('email').value.trim();
         var password = document.getElementById('password').value;
         if (!email || !password) { show('Enter your email and password.', true); return; }
+        if (check.enabled && !check.token()) { show(check.problem(), true); return; }
         submit.disabled = true;
         show('Signing in…');
         try {
-          var result = await window.GenieSphere.getSupabase().auth.signInWithPassword({ email: email, password: password });
+          var creds = { email: email, password: password };
+          if (check.enabled) creds.options = { captchaToken: check.token() };
+          var result = await window.GenieSphere.getSupabase().auth.signInWithPassword(creds);
           if (result.error) throw result.error;
           window.location.replace(nextPath());
         } catch (err) {
           show(err.message || 'Sign-in failed.', true);
+          check.reset();
           submit.disabled = false;
         }
       });
