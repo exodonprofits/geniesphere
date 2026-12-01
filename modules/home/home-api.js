@@ -15,21 +15,41 @@
  *   await GenieSphere.home.markDone(item)            // done today (renewal: next period), rescheduled
  *   await GenieSphere.home.remove(itemId)
  *   GenieSphere.home.status(item, now)               -> { tone, label, days }
+ *   await GenieSphere.home.setVendor(itemId, vendorId|null)   who does it (0020)
  *
- * Asset: { id, kind 'place'|'vehicle', name, description, usage 'personal'|'business', owner_label }
- * Item:  { id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days }
+ * Vendors & staff (0020, ADR-030): adults and the assistant add and edit,
+ * adults remove; advisers read only with the homes toggle (RLS).
+ *   GenieSphere.home.TRADES                          suggestions for "trade"
+ *   GenieSphere.home.checkNotes(text)                -> error message | null (never-store)
+ *   await GenieSphere.home.listVendors(householdId)  -> [vendor] staff after vendors, by name
+ *   await GenieSphere.home.saveVendor(householdId, { id?, kind, name, trade, company, phone, email, notes })
+ *   await GenieSphere.home.removeVendor(vendorId)    // adults; unlinks its upkeep
+ *   GenieSphere.home.telHref(phone) / smsHref(phone) -> 'tel:+16305550142' | null
+ *
+ * Asset:  { id, kind 'place'|'vehicle', name, description, usage 'personal'|'business', owner_label }
+ * Item:   { id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days, vendor_id }
+ * Vendor: { id, kind 'vendor'|'staff', name, trade, company, phone, email, notes }
  *
  * Tasks are not created here: the database (0009, 0011) adds a household task
  * `lead_days` before each item is due (a week; a renewal about a month), titled
  * "Oil change · F-150", and completing that task, here or on the Tasks page,
  * reschedules the item. Core tasks stay the one task list (CLAUDE.md).
- * Requires gs-client.js. Tables: household_assets, home_maintenance_items (RLS: members).
+ * Requires gs-client.js. Tables: household_assets, home_maintenance_items,
+ * household_vendors (RLS: members; advisers per ADR-029).
  */
 (function () {
   window.GenieSphere = window.GenieSphere || {};
   function db() { return window.GenieSphere.getSupabase(); }
   function check(res) { if (res.error) throw res.error; return res.data; }
-  var COLS = 'id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days, active, created_at';
+  var COLS = 'id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days, vendor_id, active, created_at';
+  var VENDOR_COLS = 'id, kind, name, trade, company, phone, email, notes, created_at';
+  var TRADES = ['Plumber', 'Electrician', 'HVAC', 'Handyman', 'Landscaper', 'Lawn care', 'Snow removal', 'Pool & spa', 'Pest control',
+    'Roofer', 'Gutters', 'Cleaning service', 'Window cleaning', 'Painter', 'Appliance repair', 'Garage door', 'Security system',
+    'Locksmith', 'Septic', 'Tree service', 'Mechanic', 'Car detailing', 'Housekeeper', 'Nanny', 'House manager', 'Chef', 'Driver'];
+  // Mirrors 0020's household_vendors_notes_no_codes check (never-store list).
+  var CODE_RE = /(code|pin|passcode|password|combo|combination)[^0-9a-z]{0,4}[0-9]{3,}/i;
+  function clean(v, max) { var t = String(v == null ? '' : v).trim().slice(0, max); return t || null; }
+  function digits(phone) { return String(phone || '').replace(/[^0-9+]/g, ''); }
   var ASSET_COLS = 'id, kind, name, description, usage, owner_label, created_at';
 
   var PLACE_CATALOG = [
@@ -131,6 +151,45 @@
     // The database stops tracking its upkeep too (0011 trigger).
     async removeAsset(assetId) {
       check(await db().from('household_assets').update({ active: false, updated_at: new Date().toISOString() }).eq('id', assetId));
+    },
+
+    TRADES: TRADES,
+    checkNotes: function (text) {
+      return CODE_RE.test(String(text || '')) ? 'Leave codes, PINs and passwords out of GenieSphere. Share them with the person directly.' : null;
+    },
+    async listVendors(householdId) {
+      var rows = check(await db().from('household_vendors').select(VENDOR_COLS)
+        .eq('household_id', householdId).eq('active', true).order('name', { ascending: true }));
+      return rows.sort(function (a, b) { return (a.kind === b.kind ? 0 : a.kind === 'vendor' ? -1 : 1); });
+    },
+    async saveVendor(householdId, v) {
+      var row = {
+        kind: v.kind === 'staff' ? 'staff' : 'vendor', name: clean(v.name, 80), trade: clean(v.trade, 40), company: clean(v.company, 80),
+        phone: clean(v.phone, 30), email: clean(v.email, 254) ? clean(v.email, 254).toLowerCase() : null, notes: clean(v.notes, 300)
+      };
+      if (!row.name) throw new Error('Add a name, e.g. “Joe’s HVAC” or “Maria”.');
+      if (row.phone && (!/^[0-9+(). x-]{7,30}$/.test(row.phone) || digits(row.phone).replace('+', '').length < 7)) throw new Error('Check the phone number.');
+      if (row.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)) throw new Error('Check the email address.');
+      var bad = this.checkNotes(row.notes);
+      if (bad) throw new Error(bad);
+      if (v.id) {
+        var upd = check(await db().from('household_vendors').update(row).eq('id', v.id).select(VENDOR_COLS));
+        if (!upd || !upd.length) throw new Error('Could not save the changes.');
+        return upd[0];
+      }
+      row.household_id = householdId;
+      return check(await db().from('household_vendors').insert(row).select(VENDOR_COLS))[0];
+    },
+    // The database unlinks upkeep that named them (0020 trigger).
+    async removeVendor(vendorId) {
+      var out = check(await db().from('household_vendors').update({ active: false }).eq('id', vendorId).select('id'));
+      if (!out || !out.length) throw new Error('Only an adult in the household can remove someone from the list.');
+    },
+    // The number without an extension ("x12"), for tel: and sms: links.
+    telHref: function (phone) { var d = digits(String(phone || '').split(/x/i)[0]); return d.replace('+', '').length >= 7 ? 'tel:' + d : null; },
+    smsHref: function (phone) { var d = digits(String(phone || '').split(/x/i)[0]); return d.replace('+', '').length >= 7 ? 'sms:' + d : null; },
+    async setVendor(itemId, vendorId) {
+      check(await db().from('home_maintenance_items').update({ vendor_id: vendorId || null, updated_at: new Date().toISOString() }).eq('id', itemId));
     },
 
     async list(householdId) {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Settings · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201a" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201b" />
 </head>
 <body data-gs-shell="settings">
   <main class="gs-shell">
@@ -108,19 +108,39 @@
     </section>
 
     <p id="member-note" class="gs-plan-note" hidden>Only the household owner can invite or remove people.</p>
+
+    <!-- Activity log (owner and adults; ADR-031) -->
+    <section id="activity-panel" class="gs-panel" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="clock"></span>
+          <div>
+            <h2 class="gs-panel-title">Activity</h2>
+            <p class="gs-panel-sub">Who changed what: tasks, people, homes, upkeep and vendors. Kept for a year. Nobody can edit or delete it.</p>
+          </div>
+        </div>
+        <div class="gs-activity-tools">
+          <select id="activity-who" class="gs-input gs-activity-who" aria-label="Show activity by">
+            <option value="">Everyone</option>
+          </select>
+        </div>
+      </div>
+      <ul id="activity" class="gs-list gs-panel-body gs-people gs-activity"></ul>
+    </section>
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201a"></script>
-  <script src="/shared/js/gs-client.js?v=20261201a"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201a"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201a"></script>
-  <script src="/core/household/household.js?v=20261201a"></script>
-  <script src="/core/household/invites.js?v=20261201a"></script>
+  <script src="/shared/js/app-config.js?v=20261201b"></script>
+  <script src="/shared/js/gs-client.js?v=20261201b"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201b"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201b"></script>
+  <script src="/core/household/household.js?v=20261201b"></script>
+  <script src="/core/household/invites.js?v=20261201b"></script>
+  <script src="/core/activity/activity.js?v=20261201b"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
-      var state = { ctx: null, me: null };
+      var state = { ctx: null, me: null, members: [], activity: { rows: [], done: false, actor: '' } };
       function db() { return GS.getSupabase(); }
       function $(id) { return document.getElementById(id); }
       function el(tag, className, text) {
@@ -170,6 +190,7 @@
           .select('user_id, role, display_name, email, created_at, adviser_label, can_view_homes, access_until')
           .eq('household_id', state.ctx.householdId).order('created_at', { ascending: true });
         if (res.error) throw res.error;
+        state.members = res.data;
         var list = $('members');
         list.textContent = '';
         res.data.forEach(function (m) {
@@ -371,6 +392,66 @@
         }
       }
 
+      // ── Activity (owner and adults) ──
+      var PAGE = 30;
+      function activityRow(row) {
+        var A = GS.activity;
+        var li = el('li', 'gs-person gs-activity-row');
+        var area = A.AREAS[row.area] || A.AREAS.tasks;
+        var ic = el('span', 'gs-activity-icon');
+        ic.title = area.label;
+        ic.appendChild(GS.shell.icon(area.icon));
+        li.appendChild(ic);
+        var text = el('div', 'gs-grow');
+        var line = el('p', 'gs-activity-text');
+        line.appendChild(el('strong', null, A.who(row)));
+        line.appendChild(document.createTextNode(' ' + row.summary));
+        text.appendChild(line);
+        text.appendChild(el('p', 'gs-activity-time', A.timeLabel(row.created_at) + ' · ' + area.label));
+        li.appendChild(text);
+        return li;
+      }
+      function renderActivity() {
+        var list = $('activity');
+        list.textContent = '';
+        var day = null;
+        state.activity.rows.forEach(function (row) {
+          var label = GS.activity.dayLabel(row.created_at);
+          if (label !== day) { day = label; list.appendChild(el('li', 'gs-activity-day', label)); }
+          list.appendChild(activityRow(row));
+        });
+        if (!state.activity.rows.length) list.appendChild(el('li', 'gs-empty gs-vendor-empty', 'Nothing recorded yet. Changes to tasks, people, homes and vendors show up here.'));
+        if (!state.activity.done) {
+          var more = el('li', 'gs-activity-more');
+          var b = el('button', 'gs-link-btn', 'Show older');
+          b.type = 'button';
+          b.addEventListener('click', function () { b.disabled = true; loadActivity(true).catch(function (err) { show(err.message, true); b.disabled = false; }); });
+          more.appendChild(b);
+          list.appendChild(more);
+        }
+      }
+      async function loadActivity(older) {
+        var a = state.activity;
+        var last = a.rows.length ? a.rows[a.rows.length - 1].id : null;
+        var rows = await GS.activity.list(state.ctx.householdId, { before: older ? last : null, actor: a.actor || null, limit: PAGE });
+        a.rows = older ? a.rows.concat(rows) : rows;
+        a.done = rows.length < PAGE;
+        renderActivity();
+      }
+      function fillActivityFilter() {
+        var pick = $('activity-who');
+        while (pick.options.length > 1) pick.remove(1);
+        state.members.forEach(function (m) {
+          var isMe = m.user_id === state.me.id;
+          pick.appendChild(new Option((m.display_name || m.email || 'Member') + (isMe ? ' (you)' : ''), m.user_id));
+        });
+        pick.appendChild(new Option('GenieSphere (automatic)', 'system'));
+      }
+      $('activity-who').addEventListener('change', function () {
+        state.activity.actor = $('activity-who').value;
+        loadActivity(false).catch(function (err) { show(err.message, true); });
+      });
+
       $('invite-btn').addEventListener('click', createInvite);
       $('i-role').addEventListener('change', function () {
         $('i-role-hint').textContent = ROLE_HINT[$('i-role').value];
@@ -411,6 +492,11 @@
           $('member-note').hidden = isOwner;
           await loadMembers();
           if (isOwner) await loadPending();
+          if (GS.household.canEdit(ctx)) {
+            $('activity-panel').hidden = false;
+            fillActivityFilter();
+            await loadActivity(false);
+          }
         } catch (err) {
           show(err.message || 'Could not load your household.', true);
         }

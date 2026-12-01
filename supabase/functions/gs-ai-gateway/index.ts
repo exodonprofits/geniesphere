@@ -427,18 +427,22 @@ function genieToday(v: unknown): string {
 
 async function genieContext(admin: any, householdId: string, today: string): Promise<GenieCtx> {
   const weekAgo = addDays(today, -7);
-  const [mem, tasks, assets, upkeep, lists, plans] = await Promise.all([
+  const [mem, tasks, assets, upkeep, lists, plans, vendors] = await Promise.all([
     admin.from("household_members").select("user_id, display_name, email").eq("household_id", householdId).order("created_at"),
     admin.from("household_tasks").select("id, title, due_at, assigned_to").eq("household_id", householdId)
       .is("completed_at", null).order("due_at", { ascending: true, nullsFirst: false }).limit(60),
     admin.from("household_assets").select("id, kind, name, usage, owner_label").eq("household_id", householdId).eq("active", true).limit(20),
-    admin.from("home_maintenance_items").select("title, next_due, every_days, asset_id").eq("household_id", householdId)
+    admin.from("home_maintenance_items").select("title, next_due, every_days, asset_id, vendor_id").eq("household_id", householdId)
       .eq("active", true).order("next_due").limit(40),
     admin.from("shopping_lists").select("id").eq("household_id", householdId).is("archived_at", null),
     admin.from("household_meal_plans").select("week_start, plan").eq("household_id", householdId)
       .gte("week_start", weekAgo).order("week_start", { ascending: false }).limit(1),
+    // Names and trades only (ADR-030): never phone numbers, emails or notes.
+    admin.from("household_vendors").select("id, kind, name, trade").eq("household_id", householdId).eq("active", true).order("name").limit(40),
   ]);
-  for (const r of [mem, tasks, assets, upkeep, lists, plans]) if (r.error) throw new Error("context " + r.error.message);
+  for (const r of [mem, tasks, assets, upkeep, lists, plans, vendors]) if (r.error) throw new Error("context " + r.error.message);
+  const vendorName: Record<string, string> = {};
+  for (const v of vendors.data || []) vendorName[v.id] = str(v.name, 60);
 
   const members = (mem.data || []).filter((m: any) => m.user_id).map((m: any) => ({ userId: m.user_id, name: firstName(m) }));
   const nameOf = (id: string | null) => (id && members.find((m: any) => m.userId === id)?.name) || null;
@@ -464,8 +468,10 @@ async function genieContext(admin: any, householdId: string, today: string): Pro
     (taskRows.length ? taskRows.map((t: any) => `${t.ref} | ${t.title} | ${t.due || "no date"} | ${t.who || "unassigned"}`).join("\n") : "none"));
   out.push(`Homes and vehicles:\n` + ((assets.data || []).length ? (assets.data || []).map((a: any) =>
     `- ${a.kind}: ${str(a.name, 60)}${a.kind === "vehicle" && a.usage === "business" ? " (business" + (a.owner_label ? ", " + str(a.owner_label, 60) : "") + ")" : ""}`).join("\n") : "none"));
-  out.push(`Upkeep schedule (title | next due | repeats | for):\n` + ((upkeep.data || []).length ? (upkeep.data || []).map((u: any) =>
-    `- ${str(u.title, 120)} | ${u.next_due} | every ${u.every_days} days | ${(u.asset_id && assetName[u.asset_id]) || "household"}`).join("\n") : "none"));
+  out.push(`Upkeep schedule (title | next due | repeats | for | done by):\n` + ((upkeep.data || []).length ? (upkeep.data || []).map((u: any) =>
+    `- ${str(u.title, 120)} | ${u.next_due} | every ${u.every_days} days | ${(u.asset_id && assetName[u.asset_id]) || "household"} | ${(u.vendor_id && vendorName[u.vendor_id]) || "not set"}`).join("\n") : "none"));
+  out.push(`Vendors and staff (name | trade or role):\n` + ((vendors.data || []).length ? (vendors.data || []).map((v: any) =>
+    `- ${str(v.name, 60)} | ${str(v.trade, 40) || (v.kind === "staff" ? "staff" : "vendor")}`).join("\n") : "none"));
   out.push(`Grocery list (not yet bought): ` + (grocery.length ? grocery.map((g) => g.name + (g.quantity ? " (" + g.quantity + ")" : "")).join(", ") : "empty"));
   const plan = plans.data?.[0];
   const days = Array.isArray(plan?.plan?.days) ? plan.plan.days : [];
@@ -484,11 +490,11 @@ Proposal types (the only ones allowed):
 - {"type":"task.add","title":"short imperative title","dueDate":"YYYY-MM-DD or null","assignee":"member name or null"}
 - {"type":"task.assign","ref":"T3","assignee":"member name"}   (assign an existing open task by its ref)
 - {"type":"grocery.add","items":[{"name":"item","quantity":"amount or empty"}]}
-- {"type":"draft","channel":"text|email","to":"who, e.g. 'the plumber' (no phone numbers or emails)","subject":"email only","body":"the message"}   (the person copies it and sends it themselves)
+- {"type":"draft","channel":"text|email","to":"who: a vendor or staff name from the list, or e.g. 'the plumber' (no phone numbers or emails)","subject":"email only","body":"the message"}   (the person copies it and sends it themselves)
 
 Rules:
 - Before proposing task.add, check the open tasks. If a matching task already exists, do not add it again: mention it by title and, if useful, propose task.assign for it.
-- Use only member names from the list. Use dates on or after today. Keep proposals to what was asked; at most ${GENIE_MAX_PROPOSALS}.
+- Use only member names from the list. Use dates on or after today. Vendors and staff are not members: never assign them tasks; address drafts to them by name. Keep proposals to what was asked; at most ${GENIE_MAX_PROPOSALS}.
 - Do not add grocery items that are already on the list.
 - Never claim you did something: you only suggest. Say "Tap Approve to add it" style wording when you propose.
 - You cannot pay, book, buy, call, text, email or contact anyone. If asked, say so briefly and offer a draft or a task instead.
