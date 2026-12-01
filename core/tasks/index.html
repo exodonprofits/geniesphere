@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Tasks · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201d" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201e" />
 </head>
 <body data-gs-shell="tasks">
   <main class="gs-shell">
@@ -13,7 +13,7 @@
       <div>
         <p class="gs-eyebrow"><span data-gs-icon="list"></span>Tasks</p>
         <h1 class="gs-title">Household <em>tasks</em></h1>
-        <p id="household-label" class="gs-subtitle">Loading…</p>
+        <p id="household-label" class="gs-subtitle" data-gs-loading="Couldn’t load your household">Loading…</p>
       </div>
     </header>
     <p id="status" class="gs-status" role="status"></p>
@@ -56,6 +56,52 @@
       <div id="open" class="gs-panel-body gs-task-groups"></div>
     </section>
 
+    <!-- Routines (0024, ADR-035) -->
+    <section id="routines-panel" class="gs-panel" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="calendar"></span>
+          <div>
+            <h2 class="gs-panel-title">Routines</h2>
+            <p id="routines-sub" class="gs-panel-sub">Chores that repeat. Each one lands on the list on its day; when it’s done, the next one is scheduled.</p>
+          </div>
+        </div>
+        <span id="routine-count" class="gs-pill gs-pill-lg" hidden></span>
+      </div>
+      <ul id="routines" class="gs-list gs-panel-body gs-routine-list"></ul>
+      <form id="routine-form" class="gs-panel-body gs-form-grid gs-routine-form" novalidate hidden>
+        <label class="gs-label gs-span-all">What
+          <input id="r-title" class="gs-input" type="text" maxlength="120" placeholder="e.g. Trash out" autocomplete="off" />
+        </label>
+        <label class="gs-label">How often
+          <select id="r-kind" class="gs-input">
+            <option value="daily">Every day</option>
+            <option value="weekly" selected>Every week</option>
+            <option value="biweekly">Every 2 weeks</option>
+            <option value="monthly">Every month</option>
+          </select>
+        </label>
+        <label class="gs-label">Who
+          <select id="r-who" class="gs-input"><option value="">Anyone</option></select>
+        </label>
+        <div id="r-days-wrap" class="gs-span-all">
+          <p class="gs-label-text">On</p>
+          <div id="r-days" class="gs-day-picker" role="group" aria-label="Days of the week"></div>
+        </div>
+        <label id="r-month-wrap" class="gs-label" hidden>On the
+          <select id="r-month" class="gs-input"></select>
+        </label>
+        <div class="gs-span-all gs-routine-form-foot">
+          <button id="r-save" class="gs-btn gs-btn-primary" type="submit">Add routine</button>
+          <button id="r-cancel" class="gs-btn" type="button">Cancel</button>
+        </div>
+      </form>
+      <div id="routine-foot" class="gs-panel-foot" hidden>
+        <span>Trash out every Tuesday, pay the pool service on the 1st…</span>
+        <button id="routine-add" class="gs-btn gs-btn-primary gs-btn-sm" type="button">Add a routine</button>
+      </div>
+    </section>
+
     <section id="done-panel" class="gs-panel" hidden>
       <div class="gs-panel-head">
         <div class="gs-panel-head-left">
@@ -71,17 +117,17 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201d"></script>
-  <script src="/shared/js/gs-client.js?v=20261201d"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201d"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201d"></script>
-  <script src="/core/household/household.js?v=20261201d"></script>
-  <script src="/core/tasks/tasks.js?v=20261201d"></script>
+  <script src="/shared/js/app-config.js?v=20261201e"></script>
+  <script src="/shared/js/gs-client.js?v=20261201e"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201e"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201e"></script>
+  <script src="/core/household/household.js?v=20261201e"></script>
+  <script src="/core/tasks/tasks.js?v=20261201e"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
-      var state = { ctx: null, me: null, members: [] };
-      var SOURCES = { home: 'Home Genie', nutrition: 'Nutrition', grocery: 'Grocery' };
+      var state = { ctx: null, me: null, members: [], routines: [], editingRoutine: null };
+      var SOURCES = { home: 'Home Genie', nutrition: 'Nutrition', grocery: 'Grocery', routine: 'Routine' };
       var GROUPS = [['overdue', 'Overdue'], ['week', 'This week'], ['later', 'Later'], ['nodate', 'No date']];
       function $(id) { return document.getElementById(id); }
       function el(tag, className, text) {
@@ -91,7 +137,7 @@
         return node;
       }
       function show(message, isError) {
-        $('status').textContent = message || '';
+        $('status').textContent = (isError ? GS.friendlyError(message) : message) || '';
         $('status').classList.toggle('gs-error', !!isError);
       }
       function dueLabel(iso) {
@@ -143,8 +189,10 @@
           box.disabled = true;
           try {
             if (done) await GS.tasks.reopen(task.id); else await GS.tasks.complete(task.id);
-            show(done ? 'Back on the list: ' + task.title : 'Done: ' + task.title + (task.source_module === 'home' ? '. Home Genie scheduled the next one.' : ''));
             await load();
+            var next = !done && task.source_module === 'routine' ? routineFor(task) : null;
+            show(done ? 'Back on the list: ' + task.title : 'Done: ' + task.title +
+              (task.source_module === 'home' ? '. Home Genie scheduled the next one.' : next && next.next_due ? '. Next one ' + shortDay(next.next_due) + '.' : ''));
           } catch (err) { show(err.message, true); box.disabled = false; box.checked = !!done; }
         });
         li.appendChild(box);
@@ -189,13 +237,120 @@
         return li;
       }
 
+      // ── Routines (ADR-035) ──
+      function shortDay(day) {
+        var p = day.split('-');
+        return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      }
+      function routineFor(task) {
+        return state.routines.find(function (r) { return 'routine:' + r.id === task.source_ref; }) || null;
+      }
+      function renderRoutines() {
+        var list = $('routines');
+        list.textContent = '';
+        var canEdit = GS.household.canEdit(state.ctx);
+        state.routines.forEach(function (r) {
+          var li = el('li', 'gs-routine');
+          var main = el('div', 'gs-grow');
+          main.appendChild(el('p', 'gs-item-title', r.title));
+          var who = memberName(r.assigned_to);
+          main.appendChild(el('p', 'gs-item-detail', [GS.tasks.routineLabel(r), who || 'Anyone', r.next_due ? 'next ' + shortDay(r.next_due) : ''].filter(Boolean).join(' · ')));
+          li.appendChild(main);
+          if (canEdit) {
+            var edit = el('button', 'gs-link-btn', 'Edit'); edit.type = 'button';
+            edit.setAttribute('aria-label', 'Edit ' + r.title);
+            edit.addEventListener('click', function () { openRoutineForm(r); });
+            var stop = el('button', 'gs-link-btn gs-link-quiet', 'Stop'); stop.type = 'button';
+            stop.setAttribute('aria-label', 'Stop ' + r.title);
+            stop.addEventListener('click', async function () {
+              if (!window.confirm('Stop “' + r.title + '”? Its open task comes off the list.')) return;
+              stop.disabled = true;
+              try { await GS.tasks.stopRoutine(r.id); show('Stopped: ' + r.title); await load(); }
+              catch (err) { show(err.message, true); stop.disabled = false; }
+            });
+            li.appendChild(edit); li.appendChild(stop);
+          }
+          list.appendChild(li);
+        });
+        if (!state.routines.length) {
+          list.appendChild(el('li', 'gs-empty gs-routine-empty', canEdit ? 'No routines yet.' : 'No routines yet. An adult in the household sets them up.'));
+        }
+        $('routine-count').hidden = !state.routines.length;
+        $('routine-count').textContent = state.routines.length + (state.routines.length === 1 ? ' routine' : ' routines');
+      }
+      function setDays(days) {
+        $('r-days').querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(days.indexOf(Number(b.dataset.day)) !== -1)); });
+      }
+      function pickedDays() {
+        return Array.prototype.filter.call($('r-days').querySelectorAll('button'), function (b) { return b.getAttribute('aria-pressed') === 'true'; })
+          .map(function (b) { return Number(b.dataset.day); });
+      }
+      function syncKind() {
+        var k = $('r-kind').value;
+        $('r-days-wrap').hidden = !(k === 'weekly' || k === 'biweekly');
+        $('r-month-wrap').hidden = k !== 'monthly';
+      }
+      function openRoutineForm(r) {
+        state.editingRoutine = r || null;
+        $('r-title').value = r ? r.title : '';
+        $('r-kind').value = r ? r.kind : 'weekly';
+        $('r-who').value = r && r.assigned_to ? r.assigned_to : '';
+        setDays(r && r.weekdays ? r.weekdays : [new Date().getDay()]);
+        $('r-month').value = r && r.month_day != null ? String(r.month_day) : '1';
+        syncKind();
+        $('r-save').textContent = r ? 'Save changes' : 'Add routine';
+        $('routine-form').hidden = false;
+        $('routine-foot').hidden = true;
+        $('r-title').focus();
+      }
+      function closeRoutineForm() {
+        state.editingRoutine = null;
+        $('routine-form').hidden = true;
+        $('routine-foot').hidden = !GS.household.canEdit(state.ctx);
+      }
+      GS.tasks.WEEKDAYS.forEach(function (name, i) {
+        var order = (i + 1) % 7;   // Monday first
+        var b = el('button', 'gs-day-btn', GS.tasks.WEEKDAYS[order].charAt(0));
+        b.type = 'button';
+        b.dataset.day = String(order);
+        b.setAttribute('aria-label', GS.tasks.WEEKDAYS[order]);
+        b.setAttribute('aria-pressed', 'false');
+        b.addEventListener('click', function () { b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); });
+        $('r-days').appendChild(b);
+      });
+      for (var md = 1; md <= 28; md++) {
+        $('r-month').appendChild(new Option(md + (md % 10 === 1 && md !== 11 ? 'st' : md % 10 === 2 && md !== 12 ? 'nd' : md % 10 === 3 && md !== 13 ? 'rd' : 'th'), String(md)));
+      }
+      $('r-month').appendChild(new Option('Last day', '0'));
+      $('r-kind').addEventListener('change', syncKind);
+      $('routine-add').addEventListener('click', function () { openRoutineForm(null); });
+      $('r-cancel').addEventListener('click', closeRoutineForm);
+      $('routine-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var editing = state.editingRoutine;
+        $('r-save').disabled = true;
+        try {
+          var r = await GS.tasks.saveRoutine(state.ctx.householdId, { id: editing && editing.id, title: $('r-title').value, kind: $('r-kind').value,
+            weekdays: pickedDays(), monthDay: $('r-month').value, assignedTo: $('r-who').value || null });
+          var label = GS.tasks.routineLabel(r);
+          show((editing ? 'Saved: ' : 'Added: ') + r.title + ' · ' + label.charAt(0).toLowerCase() + label.slice(1) +
+            (r.next_due ? '. First one ' + shortDay(r.next_due) + '.' : '.'));
+          closeRoutineForm();
+          await load();
+        } catch (err) { show(err.message, true); }
+        finally { $('r-save').disabled = false; }
+      });
+
       async function load() {
-        var both = await Promise.all([GS.tasks.listOpen(state.ctx.householdId), GS.tasks.listDone(state.ctx.householdId, 14)]);
+        var both = await Promise.all([GS.tasks.listOpen(state.ctx.householdId), GS.tasks.listDone(state.ctx.householdId, 14),
+          state.adviser ? [] : GS.tasks.listRoutines(state.ctx.householdId)]);
         var open = both[0], done = both[1];
+        state.routines = both[2];
+        if (!state.adviser) renderRoutines();
         var box = $('open');
         box.textContent = '';
         if (!open.length) {
-          box.appendChild(el('p', 'gs-empty', 'Nothing to do right now. Home Genie adds maintenance here when it’s coming up.'));
+          box.appendChild(el('p', 'gs-empty', 'Nothing to do right now. Home Genie and your routines add tasks here when they’re due.'));
         }
         var now = new Date();
         GROUPS.forEach(function (g) {
@@ -250,11 +405,18 @@
           $('add-panel').hidden = state.adviser;
           state.members = await GS.household.members(ctx.householdId);
           state.members.forEach(function (m) {
-            if (m.assignable) $('t-who').appendChild(new Option(optionLabel(m), m.userId));
+            if (m.assignable) {
+              $('t-who').appendChild(new Option(optionLabel(m), m.userId));
+              $('r-who').appendChild(new Option(optionLabel(m), m.userId));
+            }
           });
+          // Everyone but advisers sees routines; owners and adults manage them (ADR-035).
+          $('routines-panel').hidden = state.adviser;
+          $('routine-foot').hidden = !GS.household.canEdit(ctx);
           await load();
         } catch (err) {
           show(err.message || 'Could not load tasks.', true);
+          GS.shell.loadFailed();
         }
       })();
     })();
