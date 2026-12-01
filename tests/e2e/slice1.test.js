@@ -446,6 +446,29 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.waitForFunction(() => /Sent to jimmy@example\.com/.test(document.querySelector('#test-note').textContent));
   step('Notifications: inbox, mark all read clears the badge, email prefs persist, test summary sends');
 
+  // Morning briefing (0022, ADR-032): off by default; on with a chosen hour; test send.
+  assert.strictEqual(await page.isChecked('#p-briefing'), false, 'briefing is off by default');
+  assert.strictEqual(await page.isVisible('#p-hour'), false, 'no time picker while off');
+  await page.click('.gs-pref-briefing .gs-pref-text');
+  await page.waitForFunction(() => /Morning briefing on, around 7 AM/.test(document.querySelector('#status').textContent));
+  await page.selectOption('#p-hour', '6');
+  await page.waitForFunction(() => /arrives around 6 AM/.test(document.querySelector('#status').textContent));
+  await page.reload();
+  await page.waitForSelector('#p-briefing:not([disabled])');
+  assert.strictEqual(await page.isChecked('#p-briefing'), true, 'briefing choice saved');
+  assert.strictEqual(await page.inputValue('#p-hour'), '6', 'briefing hour saved');
+  const prefRow = await page.evaluate(() => window.__fakeDb.load().notification_prefs.find((p) => p.user_id === 'u1' && p.household_id === 'h1'));
+  assert.strictEqual(prefRow.weekly_digest, false, 'turning the briefing on keeps the weekly choice');
+  await page.click('#test-briefing');
+  await page.waitForFunction(() => /Sent to jimmy@example\.com/.test(document.querySelector('#test-note').textContent));
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().testBriefings), 1, 'a test briefing was requested');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(150);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Notifications fits a phone');
+  await page.screenshot({ path: path.join(OUT, 'notifications-briefing-phone.png'), fullPage: true });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  step('Morning briefing: off by default, switched on at 6 AM and saved, test briefing sends, fits a phone');
+
   // Roles (ADR-026): an assistant sees and marks done, but can't change homes, schedules or meal plans.
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find(m => m.user_id === 'u1' && m.household_id === 'h1').role = 'assistant'; window.__fakeDb.save(d); });
   await page.goto(BASE + '/modules/home/index.html');

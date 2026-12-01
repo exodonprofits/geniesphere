@@ -15,7 +15,15 @@
 // own in-app reminders (credits ending soon, renewals) as notifications for
 // that owner only (ADR-027 addendum). Never emailed; nobody else sees them.
 //
-// Emails respect notification_prefs (missing row = on). The weekly summary
+// From 6 to 9 AM Chicago time it sends each member who switched it on their
+// morning briefing (ADR-032, migration 0022) in the hour they chose, once a
+// day: overdue and due today, tonight's dinner, the grocery count and, in the
+// card owner's own email only, their Benefits reminders. Nothing due, no email.
+// A member can also POST { action: "test_briefing", householdId } to get
+// today's briefing now (same 10-minute limit as the summary test).
+//
+// Emails respect notification_prefs (missing row = on; the briefing is off
+// unless switched on). The weekly summary
 // covers tasks overdue or due in the next 7 days that are assigned to the
 // member or to nobody; with nothing to report, Sunday sends nothing.
 //
@@ -24,11 +32,15 @@
 // _shared/email.ts); SITE_URL optional (default https://geniesphere.com).
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { assignedEmail, digestEmail, sendEmail, siteUrlFrom, type DigestTask } from "../_shared/email.ts";
+import { assignedEmail, briefingEmail, digestEmail, sendEmail, siteUrlFrom, type DigestTask } from "../_shared/email.ts";
 // Same rules file as the Benefits page (identical copy, checked by a unit test).
 import "../_shared/benefits-rules.js";
+// Morning briefing rules (ADR-032), unit-tested in tests/unit/briefing.test.js.
+import "../_shared/briefing.js";
 // deno-lint-ignore no-explicit-any
 const BR: any = (globalThis as any).GenieSphere.benefitsRules;
+// deno-lint-ignore no-explicit-any
+const BF: any = (globalThis as any).GenieSphere.briefing;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -190,6 +202,29 @@ async function sendDigests(admin: Admin, siteUrl: string, today: string) {
   return counts;
 }
 
+const CARD_COLS = "id, owner_user_id, household_id, product_id, nickname, renewal_date, opened_on, archived_at";
+const VERSION_COLS = "id, product_id, benefit_key, version, effective_from, effective_to, title, kind, cap_cents, cadence, enrollment_required, eligibility, verification";
+
+// One owner's "expiring" and "renewal" reminders for today, by the same rules
+// as the Benefits page. `mine` are that owner's active cards.
+// deno-lint-ignore no-explicit-any
+async function benefitsDue(admin: Admin, mine: any[], versions: any[], today: string) {
+  if (!mine.length) return [];
+  const ids = mine.map((c) => c.id);
+  const [rows, enrollments, periods] = await Promise.all([
+    admin.from("benefits_card_benefits").select("id, card_id, benefit_key, catalog_version_id, title, kind, cap_cents, cadence, active").in("card_id", ids),
+    admin.from("benefits_enrollments").select("card_id, benefit_key, state, reminders_off").in("card_id", ids),
+    admin.from("benefits_periods").select("id, card_id, benefit_key, period_start, period_end, allowance_cents, eligibility").in("card_id", ids),
+  ]);
+  const periodIds = (periods.data || []).map((p) => p.id);
+  const usage = periodIds.length
+    ? await admin.from("benefits_usage").select("id, period_id, entry, reversal_of, credited_cents, status").in("period_id", periodIds)
+    : { data: [] };
+  const data = { versions, rows: rows.data || [], enrollments: enrollments.data || [], periods: periods.data || [], usage: usage.data || [] };
+  return BR.reminders(BR.reminderItems(data, mine, today), mine, today)
+    .filter((r: { type: string }) => r.type === "expiring" || r.type === "renewal");
+}
+
 // Benefits reminders as private notifications (ADR-027 addendum). Each owner's
 // cards are read with the service role, but every row written carries that
 // owner's user_id, and notification RLS shows a row only to its user_id.
@@ -199,29 +234,15 @@ async function sendDigests(admin: Admin, siteUrl: string, today: string) {
 async function benefitReminders(admin: Admin, today: string) {
   const counts = { owners: 0, added: 0, failed: 0 };
   const { data: cards, error } = await admin.from("benefits_user_cards")
-    .select("id, owner_user_id, household_id, product_id, nickname, renewal_date, opened_on, archived_at")
-    .is("archived_at", null).limit(2000);
+    .select(CARD_COLS).is("archived_at", null).limit(2000);
   if (error) throw new Error(error.message);
   if (!cards || !cards.length) return counts;
   const owners = [...new Set(cards.map((c) => c.owner_user_id as string))];
-  const { data: versions } = await admin.from("benefits_catalog_versions")
-    .select("id, product_id, benefit_key, version, effective_from, effective_to, title, kind, cap_cents, cadence, enrollment_required, eligibility, verification");
+  const { data: versions } = await admin.from("benefits_catalog_versions").select(VERSION_COLS);
   for (const owner of owners) {
     try {
       const mine = cards.filter((c) => c.owner_user_id === owner);
-      const ids = mine.map((c) => c.id);
-      const [rows, enrollments, periods] = await Promise.all([
-        admin.from("benefits_card_benefits").select("id, card_id, benefit_key, catalog_version_id, title, kind, cap_cents, cadence, active").in("card_id", ids),
-        admin.from("benefits_enrollments").select("card_id, benefit_key, state, reminders_off").in("card_id", ids),
-        admin.from("benefits_periods").select("id, card_id, benefit_key, period_start, period_end, allowance_cents, eligibility").in("card_id", ids),
-      ]);
-      const periodIds = (periods.data || []).map((p) => p.id);
-      const usage = periodIds.length
-        ? await admin.from("benefits_usage").select("id, period_id, entry, reversal_of, credited_cents, status").in("period_id", periodIds)
-        : { data: [] };
-      const data = { versions: versions || [], rows: rows.data || [], enrollments: enrollments.data || [], periods: periods.data || [], usage: usage.data || [] };
-      const due = BR.reminders(BR.reminderItems(data, mine, today), mine, today)
-        .filter((r: { type: string }) => r.type === "expiring" || r.type === "renewal");
+      const due = await benefitsDue(admin, mine, versions || [], today);
       if (!due.length) continue;
       counts.owners++;
       // A household is required on a notification; the owner's own membership.
@@ -253,6 +274,82 @@ async function benefitReminders(admin: Admin, today: string) {
   return counts;
 }
 
+// ── Morning briefing (ADR-032) ─────────────────────────────────────
+// One member's briefing for today, from the shared rules in _shared/briefing.js.
+async function briefingFor(admin: Admin, m: Member, members: Member[], today: string) {
+  const adviser = m.role === "adviser";
+  let q = admin.from("household_tasks").select("title, due_at, assigned_to, completed_at, source_module")
+    .eq("household_id", m.household_id).is("completed_at", null).not("due_at", "is", null).lte("due_at", today + "T23:59:59Z");
+  q = adviser ? q.eq("assigned_to", m.user_id) : q.or(`assigned_to.is.null,assigned_to.eq.${m.user_id}`);
+  const tasks = await q.order("due_at", { ascending: true }).limit(200);
+  if (tasks.error) throw new Error(tasks.error.message);
+  let dinner: string | null = null, grocery = 0;
+  // deno-lint-ignore no-explicit-any
+  let benefits: any[] = [];
+  if (!adviser) {
+    const [plan, lists] = await Promise.all([
+      admin.from("household_meal_plans").select("plan").eq("household_id", m.household_id).eq("week_start", BF.mondayOf(today)).maybeSingle(),
+      admin.from("shopping_lists").select("id").eq("household_id", m.household_id).is("archived_at", null),
+    ]);
+    dinner = BF.dinnerFrom(plan.data?.plan, today);
+    const listIds = (lists.data || []).map((l) => l.id);
+    if (listIds.length) {
+      const { count } = await admin.from("shopping_items").select("id", { count: "exact", head: true })
+        .in("shopping_list_id", listIds).eq("checked", false);
+      grocery = count || 0;
+    }
+    // The owner's own Benefits reminders, for cards of this household (or none).
+    const { data: cards } = await admin.from("benefits_user_cards").select(CARD_COLS)
+      .eq("owner_user_id", m.user_id).is("archived_at", null).limit(50);
+    const mine = (cards || []).filter((c) => !c.household_id || c.household_id === m.household_id);
+    if (mine.length) {
+      const { data: versions } = await admin.from("benefits_catalog_versions").select(VERSION_COLS);
+      benefits = await benefitsDue(admin, mine, versions || [], today);
+    }
+  }
+  return BF.build({ member: m, members, tasks: tasks.data || [], today, dinner, grocery, benefits, money: BR.formatMoney });
+}
+
+function dayLabel(day: string): string {
+  return new Date(day + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+}
+
+async function sendBriefing(admin: Admin, siteUrl: string, m: Member, to: string, today: string, force: boolean) {
+  const { data: housemates } = await admin.from("household_members").select("household_id, user_id, email, display_name, role, access_until").eq("household_id", m.household_id);
+  const b = await briefingFor(admin, m, (housemates || []) as Member[], today);
+  if (b.quiet && !force) return { sent: false, quiet: true, b };
+  const sent = await sendEmail(to, briefingEmail({
+    name: m.display_name, householdName: await householdName(admin, m.household_id), dateLabel: dayLabel(today), b,
+    link: `${siteUrl}/core/dashboard/index.html`, prefsLink: `${siteUrl}/core/notifications/index.html#email`, email: to, siteUrl,
+  }));
+  return { sent: sent.sent, quiet: b.quiet, b, via: sent.via, reason: sent.reason };
+}
+
+// Everyone who asked for this hour (Chicago), once a day.
+async function sendBriefings(admin: Admin, siteUrl: string, today: string, hour: number) {
+  const counts = { members: 0, emailed: 0, quiet: 0, failed: 0 };
+  const { data: wanted } = await admin.from("notification_prefs").select("household_id, user_id")
+    .eq("daily_briefing", true).eq("briefing_hour", hour).or(`last_briefing_on.is.null,last_briefing_on.neq.${today}`).limit(1000);
+  for (const p of wanted || []) {
+    const { data: claimed } = await admin.rpc("gs_notify_claim_briefing", { p_household: p.household_id, p_user: p.user_id, p_day: today });
+    if (!claimed) continue;
+    try {
+      const { data: m } = await admin.from("household_members").select("household_id, user_id, email, display_name, role, access_until")
+        .eq("household_id", p.household_id).eq("user_id", p.user_id).maybeSingle();
+      if (!m || accessEnded(m as Member, today)) continue;
+      counts.members++;
+      const to = await memberEmail(admin, m as Member);
+      if (!to) continue;
+      const r = await sendBriefing(admin, siteUrl, m as Member, to, today, false);
+      if (r.quiet) counts.quiet++; else if (r.sent) counts.emailed++; else counts.failed++;
+    } catch (e) {
+      console.error("[gs-notify] briefing:", String(e).slice(0, 300));
+      counts.failed++;
+    }
+  }
+  return counts;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
@@ -270,20 +367,26 @@ Deno.serve(async (req) => {
     const siteUrl = Deno.env.get("SITE_URL") || "https://geniesphere.com";
     const pending = await sendPending(admin, siteUrl);
     const digests = now.weekday === "Sun" && now.hour >= 17 ? await sendDigests(admin, siteUrl, now.day) : null;
+    let briefings = null;
+    if (now.hour >= 6 && now.hour <= 9) {
+      try { briefings = await sendBriefings(admin, siteUrl, now.day, now.hour); }
+      catch (e) { console.error("[gs-notify] briefings:", String(e).slice(0, 300)); }
+    }
     // 8 AM hour, Chicago: the refs make repeats within the hour no-ops.
     let benefits = null;
     if (now.hour === 8) {
       try { benefits = await benefitReminders(admin, now.day); }
       catch (e) { console.error("[gs-notify] benefits:", String(e).slice(0, 300)); }
     }
-    if (pending.sent || pending.failed || pending.skipped || digests || (benefits && (benefits.added || benefits.failed))) {
-      console.log("[gs-notify] cron", JSON.stringify({ pending, digests, benefits }));
+    if (pending.sent || pending.failed || pending.skipped || digests || (benefits && (benefits.added || benefits.failed)) ||
+        (briefings && (briefings.members || briefings.failed))) {
+      console.log("[gs-notify] cron", JSON.stringify({ pending, digests, benefits, briefings }));
     }
-    return json({ ok: true, pending, digests, benefits });
+    return json({ ok: true, pending, digests, benefits, briefings });
   }
 
-  // A member asks for this week's summary now.
-  if (body.action !== "test_digest" || typeof body.householdId !== "string") return json({ ok: false, error: "Unknown request." }, 400);
+  // A member asks for this week's summary, or today's briefing, now.
+  if ((body.action !== "test_digest" && body.action !== "test_briefing") || typeof body.householdId !== "string") return json({ ok: false, error: "Unknown request." }, 400);
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   const { data: auth } = await admin.auth.getUser(token);
   const user = auth?.user;
@@ -295,6 +398,14 @@ Deno.serve(async (req) => {
   if (!claimed) return json({ ok: false, error: "Summary already sent. You can send another in 10 minutes." }, 429);
 
   const siteUrl = Deno.env.get("SITE_URL") || siteUrlFrom(req);
+  if (body.action === "test_briefing") {
+    const to = user.email || (await memberEmail(admin, me as Member));
+    if (!to) return json({ ok: false, error: "Your account has no email address." }, 400);
+    const r = await sendBriefing(admin, siteUrl, me as Member, to, now.day, true);
+    console.log("[gs-notify] test_briefing", JSON.stringify({ emailed: r.sent, via: r.via || null, reason: r.reason || null, tasks: r.b.total, quiet: r.quiet }));
+    if (!r.sent) return json({ ok: false, error: "The email could not be sent. Try again later." }, 502);
+    return json({ ok: true, email: to, tasks: r.b.total, benefits: r.b.benefits.length });
+  }
   const { data: housemates } = await admin.from("household_members").select("household_id, user_id, email, display_name, role, access_until").eq("household_id", me.household_id);
   const d = await digestFor(admin, me as Member, (housemates || []) as Member[], now.day);
   const to = user.email || (await memberEmail(admin, me as Member));

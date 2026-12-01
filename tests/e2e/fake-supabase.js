@@ -361,9 +361,10 @@
             if (!db.session) return { data: null, error: { message: 'Sign in to use this.' } };
             if (name === 'gs-notify') {
               var me = db.session.user;
-              if (body.action !== 'test_digest' || !db.household_members.some(function (m) { return m.household_id === body.householdId && m.user_id === me.id; }))
+              if ((body.action !== 'test_digest' && body.action !== 'test_briefing') || !db.household_members.some(function (m) { return m.household_id === body.householdId && m.user_id === me.id; }))
                 return { data: null, error: { message: 'Unknown request.' } };
-              var horizon = plusDays(isoDay(new Date()), 7);
+              var horizon = plusDays(isoDay(new Date()), body.action === 'test_briefing' ? 0 : 7);
+              if (body.action === 'test_briefing') db.testBriefings = (db.testBriefings || 0) + 1;
               var n = db.household_tasks.filter(function (t) { return t.household_id === body.householdId && !t.completed_at && t.due_at && t.due_at.slice(0, 10) <= horizon && (!t.assigned_to || t.assigned_to === me.id); }).length;
               db.testDigests = (db.testDigests || 0) + 1; save(db);
               return { data: { ok: true, email: me.email, tasks: n }, error: null };

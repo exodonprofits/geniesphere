@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Notifications · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201b" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201c" />
 </head>
 <body data-gs-shell="notifications">
   <main class="gs-shell">
@@ -43,6 +43,14 @@
         </div>
       </div>
       <div class="gs-panel-body gs-pref-list">
+        <div class="gs-pref gs-pref-briefing">
+          <label class="gs-pref-text" for="p-briefing">
+            <span class="gs-pref-title">Morning briefing</span>
+            <span id="p-briefing-sub" class="gs-pref-sub">Each morning: what’s overdue or due today, tonight’s dinner and the grocery list. Nothing due, no email.</span>
+          </label>
+          <select id="p-hour" class="gs-input gs-briefing-hour" aria-label="Morning briefing time" disabled hidden></select>
+          <input id="p-briefing" class="gs-switch" type="checkbox" role="switch" disabled />
+        </div>
         <label class="gs-pref">
           <span class="gs-pref-text">
             <span class="gs-pref-title">Weekly summary</span>
@@ -58,20 +66,23 @@
           <input id="p-assigned" class="gs-switch" type="checkbox" role="switch" checked disabled />
         </label>
       </div>
-      <div class="gs-panel-foot">
-        <span id="test-note">See what the summary looks like, sent to your email now.</span>
-        <button id="test-btn" class="gs-btn" type="button" disabled>Send me this week’s summary</button>
+      <div class="gs-panel-foot gs-test-foot">
+        <span id="test-note">See what an email looks like, sent to you now.</span>
+        <span class="gs-test-btns">
+          <button id="test-briefing" class="gs-btn" type="button" disabled>Send today’s briefing</button>
+          <button id="test-btn" class="gs-btn" type="button" disabled>Send this week’s summary</button>
+        </span>
       </div>
     </section>
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201b"></script>
-  <script src="/shared/js/gs-client.js?v=20261201b"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201b"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201b"></script>
-  <script src="/core/household/household.js?v=20261201b"></script>
-  <script src="/core/notifications/notifications.js?v=20261201b"></script>
+  <script src="/shared/js/app-config.js?v=20261201c"></script>
+  <script src="/shared/js/gs-client.js?v=20261201c"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201c"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201c"></script>
+  <script src="/core/household/household.js?v=20261201c"></script>
+  <script src="/core/notifications/notifications.js?v=20261201c"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -147,31 +158,42 @@
         finally { $('read-all').disabled = false; }
       });
 
+      function hourLabel(h) { return (h > 12 ? h - 12 : h) + ' AM'; }
       async function savePrefs(box) {
         box.disabled = true;
         try {
-          await N.savePrefs(state.ctx.householdId, { weeklyDigest: $('p-weekly').checked, assignedEmail: $('p-assigned').checked });
-          show(box.id === 'p-weekly'
-            ? (box.checked ? 'Weekly summary on.' : 'Weekly summary off. It still appears in your inbox.')
-            : (box.checked ? 'You’ll get an email when someone assigns you a task.' : 'No emails for assigned tasks. They still appear in your inbox.'));
-        } catch (err) { box.checked = !box.checked; show(err.message, true); }
+          await N.savePrefs(state.ctx.householdId, { weeklyDigest: $('p-weekly').checked, assignedEmail: $('p-assigned').checked,
+            dailyBriefing: $('p-briefing').checked, briefingHour: Number($('p-hour').value) });
+          $('p-hour').hidden = !$('p-briefing').checked;
+          var msg = {
+            'p-weekly': $('p-weekly').checked ? 'Weekly summary on.' : 'Weekly summary off. It still appears in your inbox.',
+            'p-assigned': $('p-assigned').checked ? 'You’ll get an email when someone assigns you a task.' : 'No emails for assigned tasks. They still appear in your inbox.',
+            'p-briefing': $('p-briefing').checked ? 'Morning briefing on, around ' + hourLabel(Number($('p-hour').value)) + ' Central, on days something needs you.' : 'Morning briefing off.',
+            'p-hour': 'Your briefing now arrives around ' + hourLabel(Number($('p-hour').value)) + ' Central.'
+          };
+          show(msg[box.id]);
+        } catch (err) { if (box.type === 'checkbox') box.checked = !box.checked; show(err.message, true); }
         finally { box.disabled = false; }
       }
+      $('p-briefing').addEventListener('change', function () { savePrefs($('p-briefing')); });
+      $('p-hour').addEventListener('change', function () { savePrefs($('p-hour')); });
       $('p-weekly').addEventListener('change', function () { savePrefs($('p-weekly')); });
       $('p-assigned').addEventListener('change', function () { savePrefs($('p-assigned')); });
 
-      $('test-btn').addEventListener('click', async function () {
-        $('test-btn').disabled = true;
+      async function sendTest(btn, send, emptyText) {
+        $('test-btn').disabled = true; $('test-briefing').disabled = true;
         $('test-note').textContent = 'Sending…';
         try {
-          var r = await N.sendTestDigest(state.ctx.householdId);
-          $('test-note').textContent = 'Sent to ' + r.email + (r.tasks ? ' with ' + r.tasks + (r.tasks === 1 ? ' task.' : ' tasks.') : '. Nothing is due this week.') + ' Check spam if it isn’t there in a minute.';
+          var r = await send(state.ctx.householdId);
+          $('test-note').textContent = 'Sent to ' + r.email + (r.tasks ? ' with ' + r.tasks + (r.tasks === 1 ? ' task.' : ' tasks.') : '. ' + emptyText) + ' Check spam if it isn’t there in a minute.';
         } catch (err) {
           $('test-note').textContent = err.message;
         } finally {
-          setTimeout(function () { $('test-btn').disabled = false; }, 3000);
+          setTimeout(function () { $('test-btn').disabled = false; $('test-briefing').disabled = false; }, 3000);
         }
-      });
+      }
+      $('test-btn').addEventListener('click', function () { sendTest($('test-btn'), N.sendTestDigest, 'Nothing is due this week.'); });
+      $('test-briefing').addEventListener('click', function () { sendTest($('test-briefing'), N.sendTestBriefing, 'Nothing is overdue or due today.'); });
 
       (async function init() {
         try {
@@ -184,12 +206,17 @@
           $('household-label').textContent = ctx.name;
           if (GS.household.isAdviser(ctx)) {
             $('p-weekly-sub').textContent = 'Sunday around 5 PM: the tasks assigned to you that are overdue or due in the coming week. Nothing due, no email.';
+            $('p-briefing-sub').textContent = 'Each morning: the tasks assigned to you that are overdue or due today. Nothing due, no email.';
           }
+          N.BRIEFING_HOURS.forEach(function (h) { $('p-hour').appendChild(new Option('Around ' + hourLabel(h), String(h))); });
           var loaded = await Promise.all([N.prefs(ctx.householdId), load()]);
           $('p-weekly').checked = loaded[0].weeklyDigest;
           $('p-assigned').checked = loaded[0].assignedEmail;
-          $('p-weekly').disabled = false; $('p-assigned').disabled = false; $('test-btn').disabled = false;
-          $('test-note').textContent = 'See what the summary looks like, sent to ' + state.email + ' now.';
+          $('p-briefing').checked = loaded[0].dailyBriefing;
+          $('p-hour').value = String(loaded[0].briefingHour);
+          $('p-hour').hidden = !loaded[0].dailyBriefing;
+          ['p-weekly', 'p-assigned', 'p-briefing', 'p-hour', 'test-btn', 'test-briefing'].forEach(function (id) { $(id).disabled = false; });
+          $('test-note').textContent = 'See what an email looks like, sent to ' + state.email + ' now.';
         } catch (err) {
           show(err.message || 'Could not load notifications.', true);
         }
