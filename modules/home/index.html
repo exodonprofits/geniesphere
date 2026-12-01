@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Home upkeep · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261130c" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201a" />
 </head>
 <body data-gs-shell="home">
   <main class="gs-shell">
@@ -76,12 +76,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261130c"></script>
-  <script src="/shared/js/gs-client.js?v=20261130c"></script>
-  <script src="/shared/js/gs-auth.js?v=20261130c"></script>
-  <script src="/shared/components/gs-shell.js?v=20261130c"></script>
-  <script src="/core/household/household.js?v=20261130c"></script>
-  <script src="/modules/home/home-api.js?v=20261130c"></script>
+  <script src="/shared/js/app-config.js?v=20261201a"></script>
+  <script src="/shared/js/gs-client.js?v=20261201a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201a"></script>
+  <script src="/core/household/household.js?v=20261201a"></script>
+  <script src="/modules/home/home-api.js?v=20261201a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -161,8 +161,9 @@
             await load();
           } catch (err) { show(err.message, true); done.disabled = false; }
         });
+        // Advisers only look (ADR-029); assistants mark upkeep done; schedules are for adults (ADR-026).
+        if (state.readOnly) return li;
         actions.appendChild(done);
-        // Assistants mark upkeep done; schedules are for adults (ADR-026).
         if (!state.canEdit) { li.appendChild(actions); return li; }
         var every = frequencySelect(item.every_days, 'How often: ' + item.title);
         every.addEventListener('change', async function () {
@@ -436,10 +437,11 @@
           if (!ctx) { $('household-label').textContent = 'You are not part of a household yet.'; return; }
           state.ctx = ctx;
           state.canEdit = GS.household.canEdit(ctx);
-          $('household-label').textContent = ctx.name;
+          state.readOnly = GS.household.isAdviser(ctx);
+          $('household-label').textContent = state.readOnly ? ctx.name + ' · view only' : ctx.name;
           // Assistants see homes and vehicles and mark upkeep done; adults add and change them.
           $('asset-panel').hidden = !state.canEdit;
-          $('assistant-note').hidden = state.canEdit;
+          $('assistant-note').hidden = state.canEdit || state.readOnly;
           await load();
         } catch (err) {
           show(err.message || 'Could not load Home Genie.', true);

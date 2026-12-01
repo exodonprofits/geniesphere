@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Settings · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261130c" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201a" />
 </head>
 <body data-gs-shell="settings">
   <main class="gs-shell">
@@ -25,7 +25,7 @@
           <span class="gs-panel-icon" data-gs-icon="house"></span>
           <div>
             <h2 class="gs-panel-title">Members</h2>
-            <p class="gs-panel-sub">Adults can change everything except who’s in the household. Assistants handle tasks, groceries and upkeep.</p>
+            <p class="gs-panel-sub">Adults can change everything except who’s in the household. Assistants handle tasks, groceries and upkeep. Advisers see only the tasks you assign them.</p>
           </div>
         </div>
         <span id="member-count" class="gs-pill gs-pill-lg">…</span>
@@ -55,8 +55,24 @@
           <select id="i-role" class="gs-input">
             <option value="adult">Adult (spouse, partner)</option>
             <option value="assistant">Assistant (house manager)</option>
+            <option value="adviser">Adviser (CPA, attorney, broker…)</option>
           </select>
         </label>
+        <div id="i-adviser" class="gs-span-all gs-form-grid gs-adviser-fields" hidden>
+          <label class="gs-label">What they do <span class="gs-label-hint">(shown next to their name)</span>
+            <input id="i-label" class="gs-input" type="text" maxlength="40" autocomplete="off" placeholder="e.g. CPA" />
+          </label>
+          <label class="gs-label">Access ends <span class="gs-label-hint">(optional)</span>
+            <input id="i-until" class="gs-input" type="date" />
+          </label>
+          <label class="gs-pref gs-span-all">
+            <span class="gs-pref-text">
+              <span class="gs-pref-title">Can view homes and vehicles</span>
+              <span class="gs-pref-sub">Read only. For an insurance broker or property manager; leave off for a CPA.</span>
+            </span>
+            <input id="i-homes" class="gs-switch" type="checkbox" role="switch" />
+          </label>
+        </div>
         <p id="i-role-hint" class="gs-hint gs-span-all">Adults can change homes, vehicles, upkeep and meal plans. Only you manage people.</p>
       </form>
       <div class="gs-panel-foot">
@@ -95,12 +111,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261130c"></script>
-  <script src="/shared/js/gs-client.js?v=20261130c"></script>
-  <script src="/shared/js/gs-auth.js?v=20261130c"></script>
-  <script src="/shared/components/gs-shell.js?v=20261130c"></script>
-  <script src="/core/household/household.js?v=20261130c"></script>
-  <script src="/core/household/invites.js?v=20261130c"></script>
+  <script src="/shared/js/app-config.js?v=20261201a"></script>
+  <script src="/shared/js/gs-client.js?v=20261201a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201a"></script>
+  <script src="/core/household/household.js?v=20261201a"></script>
+  <script src="/core/household/invites.js?v=20261201a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -124,8 +140,18 @@
 
       var ROLE_HINT = {
         adult: 'Adults can change homes, vehicles, upkeep and meal plans. Only you manage people.',
-        assistant: 'Assistants see tasks, groceries, homes and meal plans; they can add and finish tasks, shop and mark upkeep done, but can’t change homes, schedules or meal plans.'
+        assistant: 'Assistants see tasks, groceries, homes and meal plans; they can add and finish tasks, shop and mark upkeep done, but can’t change homes, schedules or meal plans.',
+        adviser: 'Advisers see and finish only the tasks you or an adult assign them. No grocery list, meal plans, Genie, Benefits or other people. Access stops on the end date.'
       };
+      function longDate(day) {
+        return new Date(day + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      }
+      function adviserDetail(m) {
+        var bits = [m.adviser_label || 'Adviser'];
+        if (m.can_view_homes) bits.push('homes and vehicles');
+        if (m.access_until) bits.push('until ' + longDate(m.access_until));
+        return bits.join(' · ');
+      }
       function roleLabel(role) { return GS.household.ROLE_LABELS[role] || 'Adult'; }
 
       function personRow(name, detail, pillText, pillTone) {
@@ -141,7 +167,7 @@
 
       async function loadMembers() {
         var res = await db().from('household_members')
-          .select('user_id, role, display_name, email, created_at')
+          .select('user_id, role, display_name, email, created_at, adviser_label, can_view_homes, access_until')
           .eq('household_id', state.ctx.householdId).order('created_at', { ascending: true });
         if (res.error) throw res.error;
         var list = $('members');
@@ -149,11 +175,12 @@
         res.data.forEach(function (m) {
           var isMe = m.user_id === state.me.id;
           var name = m.display_name || (isMe ? 'You' : (m.email || 'Member'));
-          var detail = [m.email || (isMe ? state.me.email : ''), m.role === 'owner' ? '' : 'Joined ' + shortDate(m.created_at)]
+          var detail = [m.email || (isMe ? state.me.email : ''), m.role === 'adviser' ? adviserDetail(m) : '',
+                        m.role === 'owner' ? '' : 'Joined ' + shortDate(m.created_at)]
             .filter(Boolean).join(' · ');
           var ownerView = GS.household.isOwner(state.ctx) && m.role !== 'owner';
           var row = personRow(name + (isMe && m.display_name ? ' (you)' : ''), detail, ownerView ? null : roleLabel(m.role), m.role === 'owner' ? 'accent' : null);
-          if (ownerView) row.appendChild(memberActions(m, name));
+          if (ownerView) row.appendChild(m.role === 'adviser' ? adviserActions(m, name) : memberActions(m, name));
           list.appendChild(row);
         });
         $('member-count').textContent = res.data.length + (res.data.length === 1 ? ' member' : ' members');
@@ -184,6 +211,11 @@
           show(name + ' is now ' + (pick.value === 'assistant' ? 'an assistant' : 'an adult') + '.');
         });
         actions.appendChild(pick);
+        actions.appendChild(removeButton(m, name));
+        return actions;
+      }
+
+      function removeButton(m, name) {
         var remove = el('button', 'gs-link-btn gs-danger-link', 'Remove');
         remove.type = 'button';
         remove.setAttribute('aria-label', 'Remove ' + name + ' from the household');
@@ -200,13 +232,57 @@
           show(name + ' was removed. They no longer have access.');
           await loadMembers();
         });
-        actions.appendChild(remove);
+        return remove;
+      }
+
+      // Owner only: an adviser's homes access and end date, or remove them (ADR-029).
+      function adviserActions(m, name) {
+        var actions = el('div', 'gs-person-actions gs-member-actions');
+        var homes = el('input', 'gs-switch');
+        homes.type = 'checkbox';
+        homes.setAttribute('role', 'switch');
+        homes.checked = !!m.can_view_homes;
+        homes.title = 'Can view homes and vehicles';
+        homes.setAttribute('aria-label', name + ' can view homes and vehicles');
+        var until = el('input', 'gs-input gs-role-select');
+        until.type = 'date';
+        until.value = m.access_until || '';
+        until.setAttribute('aria-label', 'Access for ' + name + ' ends on');
+        async function save(patch, done) {
+          show('');
+          var res = await db().from('household_members').update(patch)
+            .eq('household_id', state.ctx.householdId).eq('user_id', m.user_id).select('user_id');
+          if (res.error || !res.data || !res.data.length) {
+            show((res.error && res.error.message) || 'Could not save.', true);
+            return false;
+          }
+          Object.assign(m, patch);
+          show(done);
+          return true;
+        }
+        homes.addEventListener('change', async function () {
+          homes.disabled = true;
+          var ok = await save({ can_view_homes: homes.checked },
+            name + (homes.checked ? ' can now view homes and vehicles.' : ' can no longer view homes and vehicles.'));
+          if (!ok) homes.checked = !homes.checked;
+          homes.disabled = false;
+        });
+        until.addEventListener('change', async function () {
+          until.disabled = true;
+          var ok = await save({ access_until: until.value || null },
+            until.value ? name + '’s access ends ' + longDate(until.value) + '.' : name + '’s access no longer ends on a date.');
+          if (!ok) until.value = m.access_until || '';
+          until.disabled = false;
+        });
+        actions.appendChild(homes);
+        actions.appendChild(until);
+        actions.appendChild(removeButton(m, name));
         return actions;
       }
 
       async function loadPending() {
         var res = await db().from('household_invites')
-          .select('id, email, display_name, role, expires_at, created_at')
+          .select('id, email, display_name, role, adviser_label, can_view_homes, access_until, expires_at, created_at')
           .eq('household_id', state.ctx.householdId).is('accepted_at', null).is('revoked_at', null)
           .order('created_at', { ascending: false });
         if (res.error) throw res.error;
@@ -216,7 +292,8 @@
         var list = $('pending');
         list.textContent = '';
         rows.forEach(function (inv) {
-          var row = personRow(inv.display_name || inv.email, inv.email + ' · ' + roleLabel(inv.role) + ' · Link expires ' + shortDate(inv.expires_at), null);
+          var row = personRow(inv.display_name || inv.email, inv.email + ' · ' + (inv.role === 'adviser' ? adviserDetail(inv) : roleLabel(inv.role)) +
+            ' · Link expires ' + shortDate(inv.expires_at), null);
           var actions = el('div', 'gs-person-actions');
           var resend = el('button', 'gs-link-btn', 'Resend');
           resend.type = 'button';
@@ -225,7 +302,8 @@
             resend.disabled = true;
             show('');
             try {
-              var out = await GS.invites.create(state.ctx.householdId, { email: inv.email, displayName: inv.display_name || '', role: inv.role });
+              var out = await GS.invites.create(state.ctx.householdId, { email: inv.email, displayName: inv.display_name || '', role: inv.role,
+                adviserLabel: inv.adviser_label, canViewHomes: inv.can_view_homes, accessUntil: inv.access_until });
               showResult(out, inv.display_name || inv.email, inv.email);
               await loadPending();
             } catch (err) { show(err.message, true); resend.disabled = false; }
@@ -276,10 +354,15 @@
         button.disabled = true;
         show('');
         try {
-          var out = await GS.invites.create(state.ctx.householdId, { email: email, displayName: name, role: $('i-role').value });
+          var role = $('i-role').value;
+          var out = await GS.invites.create(state.ctx.householdId, { email: email, displayName: name, role: role,
+            adviserLabel: $('i-label').value.trim(), canViewHomes: $('i-homes').checked, accessUntil: $('i-until').value || null });
           showResult(out, name || email, email);
           $('i-email').value = '';
           $('i-name').value = '';
+          $('i-label').value = '';
+          $('i-until').value = '';
+          $('i-homes').checked = false;
           await loadPending();
         } catch (err) {
           show(err.message, true);
@@ -289,7 +372,10 @@
       }
 
       $('invite-btn').addEventListener('click', createInvite);
-      $('i-role').addEventListener('change', function () { $('i-role-hint').textContent = ROLE_HINT[$('i-role').value]; });
+      $('i-role').addEventListener('change', function () {
+        $('i-role-hint').textContent = ROLE_HINT[$('i-role').value];
+        $('i-adviser').hidden = $('i-role').value !== 'adviser';
+      });
       $('show-link').addEventListener('click', function () {
         $('invite-link-row').hidden = false;
         $('show-link').hidden = true;

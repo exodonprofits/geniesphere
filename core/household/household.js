@@ -11,24 +11,40 @@
  *   owner      everything, and the only one who manages people
  *   adult      everything except people, roles and invites
  *   assistant  tasks, groceries, mark upkeep done; reads homes and meal plans
+ *   adviser    (ADR-029) only the tasks assigned to them; homes and vehicles
+ *              read-only if the owner allowed it; access may end on a date
  *   GenieSphere.household.canEdit(ctx)   owner or adult
+ *   GenieSphere.household.isAdviser(ctx)
+ *   GenieSphere.household.allows(ctx, pageKey)   pages an adviser may open
+ *   GenieSphere.household.ended   {until} when the user's only access was as
+ *                                 an adviser and it has ended, else null
  *   GenieSphere.household.ROLE_LABELS
  */
 (function () {
   window.GenieSphere = window.GenieSphere || {};
 
   let cached = null;
+  let ended = null;
+  // Pages an adviser may open (ADR-029); Home only with the owner's say-so.
+  const ADVISER_PAGES = ['tasks', 'notifications', 'settings'];
 
   async function listMemberships(supabase, userId) {
     const { data, error } = await supabase
       .from('household_members')
-      .select('household_id, role, households ( id, name )')
+      .select('household_id, role, adviser_label, can_view_homes, access_until, households ( id, name )')
       .eq('user_id', userId);
     if (error) throw error;
+    // An adviser whose access has ended still sees their own row, but not the
+    // household (RLS), so it drops out here; remember why for the pages.
+    ended = null;
+    (data || []).forEach(function (row) {
+      if (!row.households && row.role === 'adviser' && row.access_until) ended = { until: row.access_until };
+    });
     return (data || [])
       .filter(function (row) { return row.households; })
       .map(function (row) {
-        return { id: row.household_id, name: row.households.name, role: row.role };
+        return { id: row.household_id, name: row.households.name, role: row.role,
+                 adviserLabel: row.adviser_label || null, canViewHomes: !!row.can_view_homes, accessUntil: row.access_until || null };
       })
       .sort(function (a, b) { return a.name.localeCompare(b.name); });
   }
@@ -44,9 +60,15 @@
   }
 
   window.GenieSphere.household = {
-    ROLE_LABELS: { owner: 'Owner', adult: 'Adult', member: 'Adult', assistant: 'Assistant' },
+    ROLE_LABELS: { owner: 'Owner', adult: 'Adult', member: 'Adult', assistant: 'Assistant', adviser: 'Adviser' },
     canEdit: function (ctx) { return !!ctx && (ctx.role === 'owner' || ctx.role === 'adult' || ctx.role === 'member'); },
     isOwner: function (ctx) { return !!ctx && ctx.role === 'owner'; },
+    isAdviser: function (ctx) { return !!ctx && ctx.role === 'adviser'; },
+    allows: function (ctx, page) {
+      if (!ctx || ctx.role !== 'adviser') return true;
+      return ADVISER_PAGES.indexOf(page) !== -1 || (page === 'home' && ctx.canViewHomes);
+    },
+    get ended() { return ended; },
 
     async current() {
       if (cached) return cached;
@@ -60,7 +82,8 @@
 
       const saved = await savedHouseholdId(supabase, userId);
       const chosen = households.find(function (h) { return h.id === saved; }) || households[0];
-      cached = { householdId: chosen.id, name: chosen.name, role: chosen.role, households: households };
+      cached = { householdId: chosen.id, name: chosen.name, role: chosen.role, households: households,
+                 adviserLabel: chosen.adviserLabel, canViewHomes: chosen.canViewHomes, accessUntil: chosen.accessUntil };
       return cached;
     },
 
@@ -77,16 +100,20 @@
     },
 
     // People in a household, for member lists and "assign to" pickers.
-    // -> [{ userId, name, email, role }]; name falls back to the email.
+    // -> [{ userId, name, email, role, adviserLabel, accessUntil, assignable }]; name falls back to the email.
     async members(householdId) {
       const { data, error } = await window.GenieSphere.getSupabase()
         .from('household_members')
-        .select('user_id, role, display_name, email, created_at')
+        .select('user_id, role, display_name, email, created_at, adviser_label, access_until')
         .eq('household_id', householdId)
         .order('created_at', { ascending: true });
       if (error) throw error;
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
       return (data || []).map(function (m) {
-        return { userId: m.user_id, name: m.display_name || m.email || 'Member', email: m.email, role: m.role, createdAt: m.created_at };
+        return { userId: m.user_id, name: m.display_name || m.email || 'Member', email: m.email, role: m.role, createdAt: m.created_at,
+                 adviserLabel: m.adviser_label || null, accessUntil: m.access_until || null,
+                 // An adviser whose access has ended can't be given new work.
+                 assignable: !(m.role === 'adviser' && m.access_until && m.access_until < today) };
       });
     }
   };

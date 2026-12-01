@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs migrations 0013-0018 and their RLS/guard tests on a throwaway local Postgres.
+# Runs migrations 0013-0019 and their RLS/guard tests on a throwaway local Postgres.
 # Usage: tests/db/run.sh   (needs Postgres 16 binaries; runs as user postgres)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -15,11 +15,15 @@ as_pg "$bin/initdb" -D "$work/data" -U postgres -A trust >/dev/null
 as_pg "$bin/pg_ctl" -D "$work/data" -o "-k $work -c listen_addresses=''" -l "$work/log" -w start >/dev/null
 psql_run() { as_pg "$bin/psql" -h "$work" -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 "$@"; }
 psql_run -f "$here/bootstrap.sql"
+psql_run -f "$here/core_prod_tables.sql"
+psql_run -f "$here/core_prod_rules.sql"
 psql_run -f "$repo/supabase/migrations/0013_benefits.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
 psql_run -f "$repo/supabase/migrations/0014_benefits_catalog_verified_2026_11.sql"
 psql_run -f "$repo/supabase/migrations/0015_benefits_guard_search_path.sql"
 psql_run -f "$repo/supabase/migrations/0016_geniesphere_members_only.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
 psql_run -f "$repo/supabase/migrations/0017_benefits_catalog_enrollment_2026_11.sql"
 psql_run -f "$repo/supabase/migrations/0018_benefits_catalog_chase_credits_2026_11.sql"
+psql_run -f "$repo/supabase/migrations/0019_household_advisers.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
 psql_run -o /dev/null -f "$here/benefits_rls.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
-echo "benefits DB tests: PASS"
+psql_run -o /dev/null -f "$here/advisers_rls.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
+echo "DB tests: PASS"

@@ -62,7 +62,7 @@ function dueLabel(dueDay: string, today: string): string {
 }
 
 type Admin = ReturnType<typeof createClient>;
-interface Member { household_id: string; user_id: string; email: string | null; display_name: string | null }
+interface Member { household_id: string; user_id: string; email: string | null; display_name: string | null; role?: string; access_until?: string | null }
 
 async function memberEmail(admin: Admin, m: Member): Promise<string | null> {
   if (m.email) return m.email;
@@ -76,13 +76,19 @@ async function prefs(admin: Admin, householdId: string, userId: string) {
   return { weekly: data ? data.weekly_digest !== false : true, assigned: data ? data.assigned_email !== false : true };
 }
 
+// An adviser whose end date has passed (ADR-029) gets nothing.
+function accessEnded(m: Member, today: string): boolean {
+  return m.role === "adviser" && !!m.access_until && m.access_until < today;
+}
+
 // One member's summary: overdue and due within 7 days, theirs or nobody's.
+// Advisers (ADR-029) only ever see tasks assigned to them.
 async function digestFor(admin: Admin, m: Member, members: Member[], today: string) {
-  const { data, error } = await admin.from("household_tasks")
+  let q = admin.from("household_tasks")
     .select("title, due_at, assigned_to, source_module")
-    .eq("household_id", m.household_id).is("completed_at", null).not("due_at", "is", null)
-    .or(`assigned_to.is.null,assigned_to.eq.${m.user_id}`)
-    .order("due_at", { ascending: true }).limit(200);
+    .eq("household_id", m.household_id).is("completed_at", null).not("due_at", "is", null);
+  q = m.role === "adviser" ? q.eq("assigned_to", m.user_id) : q.or(`assigned_to.is.null,assigned_to.eq.${m.user_id}`);
+  const { data, error } = await q.order("due_at", { ascending: true }).limit(200);
   if (error) throw new Error(error.message);
   const horizon = addDays(today, 7);
   const overdue: DigestTask[] = [], week: DigestTask[] = [];
@@ -124,7 +130,7 @@ async function sendPending(admin: Admin, siteUrl: string) {
         : { data: null };
       const stillTheirs = n.kind === "task_assigned" && task && !task.completed_at && task.assigned_to === n.user_id;
       if (stillTheirs && (await prefs(admin, n.household_id, n.user_id)).assigned) {
-        const { data: m } = await admin.from("household_members").select("household_id, user_id, email, display_name")
+        const { data: m } = await admin.from("household_members").select("household_id, user_id, email, display_name, role, access_until")
           .eq("household_id", n.household_id).eq("user_id", n.user_id).maybeSingle();
         const to = m ? await memberEmail(admin, m as Member) : null;
         if (to) {
@@ -148,11 +154,12 @@ async function sendPending(admin: Admin, siteUrl: string) {
 
 async function sendDigests(admin: Admin, siteUrl: string, today: string) {
   const counts = { members: 0, emailed: 0, empty: 0, failed: 0 };
-  const { data: all } = await admin.from("household_members").select("household_id, user_id, email, display_name").limit(1000);
+  const { data: all } = await admin.from("household_members").select("household_id, user_id, email, display_name, role, access_until").limit(1000);
   const members = (all || []) as Member[];
   for (const m of members) {
     const { data: claimed } = await admin.rpc("gs_notify_claim_digest", { p_household: m.household_id, p_user: m.user_id, p_day: today });
     if (!claimed) continue;
+    if (accessEnded(m, today)) continue;
     counts.members++;
     try {
       const housemates = members.filter((x) => x.household_id === m.household_id);
@@ -170,7 +177,7 @@ async function sendDigests(admin: Admin, siteUrl: string, today: string) {
       if (!to) continue;
       const l = links(siteUrl);
       const sent = await sendEmail(to, digestEmail({
-        name: m.display_name, householdName: await householdName(admin, m.household_id), overdue: d.overdue, week: d.week,
+        name: m.display_name, householdName: await householdName(admin, m.household_id), overdue: d.overdue, week: d.week, onlyYours: m.role === "adviser",
         link: l.tasks, prefsLink: l.prefs, email: to, siteUrl,
       }));
       if (note) await admin.from("household_notifications").update({ email_status: sent.sent ? "sent" : "failed" }).eq("id", note.id);
@@ -281,20 +288,20 @@ Deno.serve(async (req) => {
   const { data: auth } = await admin.auth.getUser(token);
   const user = auth?.user;
   if (!user) return json({ ok: false, error: "Sign in again." }, 401);
-  const { data: me } = await admin.from("household_members").select("household_id, user_id, email, display_name")
+  const { data: me } = await admin.from("household_members").select("household_id, user_id, email, display_name, role, access_until")
     .eq("household_id", body.householdId).eq("user_id", user.id).maybeSingle();
-  if (!me) return json({ ok: false, error: "You are not a member of this household." }, 403);
+  if (!me || accessEnded(me as Member, now.day)) return json({ ok: false, error: "You are not a member of this household." }, 403);
   const { data: claimed } = await admin.rpc("gs_notify_claim_test", { p_household: me.household_id, p_user: user.id });
   if (!claimed) return json({ ok: false, error: "Summary already sent. You can send another in 10 minutes." }, 429);
 
   const siteUrl = Deno.env.get("SITE_URL") || siteUrlFrom(req);
-  const { data: housemates } = await admin.from("household_members").select("household_id, user_id, email, display_name").eq("household_id", me.household_id);
+  const { data: housemates } = await admin.from("household_members").select("household_id, user_id, email, display_name, role, access_until").eq("household_id", me.household_id);
   const d = await digestFor(admin, me as Member, (housemates || []) as Member[], now.day);
   const to = user.email || (await memberEmail(admin, me as Member));
   if (!to) return json({ ok: false, error: "Your account has no email address." }, 400);
   const l = links(siteUrl);
   const sent = await sendEmail(to, digestEmail({
-    name: me.display_name, householdName: await householdName(admin, me.household_id), overdue: d.overdue, week: d.week,
+    name: me.display_name, householdName: await householdName(admin, me.household_id), overdue: d.overdue, week: d.week, onlyYours: me.role === "adviser",
     link: l.tasks, prefsLink: l.prefs, email: to, siteUrl,
   }));
   console.log("[gs-notify] test_digest", JSON.stringify({ emailed: sent.sent, via: sent.via || null, reason: sent.reason || null, tasks: d.overdue.length + d.week.length }));

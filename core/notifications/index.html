@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Notifications · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261130c" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201a" />
 </head>
 <body data-gs-shell="notifications">
   <main class="gs-shell">
@@ -46,7 +46,7 @@
         <label class="gs-pref">
           <span class="gs-pref-text">
             <span class="gs-pref-title">Weekly summary</span>
-            <span class="gs-pref-sub">Sunday around 5 PM: what’s overdue and due in the coming week, yours and unassigned. Nothing due, no email.</span>
+            <span id="p-weekly-sub" class="gs-pref-sub">Sunday around 5 PM: what’s overdue and due in the coming week, yours and unassigned. Nothing due, no email.</span>
           </span>
           <input id="p-weekly" class="gs-switch" type="checkbox" role="switch" checked disabled />
         </label>
@@ -66,12 +66,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261130c"></script>
-  <script src="/shared/js/gs-client.js?v=20261130c"></script>
-  <script src="/shared/js/gs-auth.js?v=20261130c"></script>
-  <script src="/shared/components/gs-shell.js?v=20261130c"></script>
-  <script src="/core/household/household.js?v=20261130c"></script>
-  <script src="/core/notifications/notifications.js?v=20261130c"></script>
+  <script src="/shared/js/app-config.js?v=20261201a"></script>
+  <script src="/shared/js/gs-client.js?v=20261201a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201a"></script>
+  <script src="/core/household/household.js?v=20261201a"></script>
+  <script src="/core/notifications/notifications.js?v=20261201a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -182,6 +182,9 @@
           if (!ctx) { $('household-label').textContent = 'You are not part of a household yet.'; return; }
           state.ctx = ctx;
           $('household-label').textContent = ctx.name;
+          if (GS.household.isAdviser(ctx)) {
+            $('p-weekly-sub').textContent = 'Sunday around 5 PM: the tasks assigned to you that are overdue or due in the coming week. Nothing due, no email.';
+          }
           var loaded = await Promise.all([N.prefs(ctx.householdId), load()]);
           $('p-weekly').checked = loaded[0].weeklyDigest;
           $('p-assigned').checked = loaded[0].assignedEmail;
