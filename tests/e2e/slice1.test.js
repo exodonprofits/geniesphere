@@ -48,6 +48,13 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   assert.ok(key.startsWith('eyJ'));
   step('login returns to dashboard; default household = first by name; one client from app-config values');
 
+  // First-run setup checklist (ADR-034): a new household starts at step 1.
+  await page.waitForSelector('#setup:not([hidden]) .gs-setup-step');
+  assert.strictEqual(await page.textContent('#setup-count'), '0 of 6');
+  assert.strictEqual(await page.textContent('.gs-setup-step.is-next .gs-item-title'), 'Add a home or vehicle');
+  assert.strictEqual(await page.getAttribute('.gs-setup-step.is-next a', 'href'), '/modules/home/index.html#asset-panel');
+  step('setup checklist: a new household shows 0 of 6, starting with homes and vehicles');
+
   // 4. Switch household → persists, shows open tasks only
   await page.selectOption('#switcher', 'h1');
   await page.waitForFunction(() => document.querySelector('#household-name').textContent === 'Nguyen Home');
@@ -96,6 +103,40 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.waitForFunction(() => document.querySelector('#items').textContent.includes('Bread'));
   assert.strictEqual((await page.evaluate(() => JSON.parse(localStorage.getItem('fake-sb-db')).shopping_lists.length)), 1);
   step('reload reuses the existing list');
+
+  // 6a. Stores (0023, ADR-033): one trip per store; remembered stores.
+  const addStore = async (n, note) => { await page.fill('#store-name', n); await page.fill('#store-note', note || ''); await page.click('#store-add');
+    await page.waitForFunction(x => document.querySelector('#status').textContent.startsWith(x + ' added'), n); };
+  await addStore('Costco', 'Randall Rd'); await addStore('Jewel-Osco');
+  await page.fill('#store-name', 'costco'); await page.click('#store-add');
+  await page.waitForFunction(() => /already on your list/.test(document.querySelector('#status').textContent));
+  await page.fill('#store-name', '');
+  assert.strictEqual(await page.isVisible('#item-store'), true, 'items can be added to a store');
+  await page.fill('#item-name', 'Paper towels'); await page.selectOption('#item-store', { label: 'Costco' }); await page.click('#add-form button');
+  await page.waitForFunction(() => document.querySelector('#items').textContent.includes('Paper towels'));
+  const heads = await page.$$eval('#items .gs-store-head', els => els.map(e => e.textContent));
+  assert.deepStrictEqual(heads, ['Costco · Randall Rd · 1 to get', 'Any store · 2 to get'], 'grouped by store: ' + heads.join(' | '));
+  await page.click('#store-filter button:has-text("Costco")');
+  await page.waitForFunction(() => document.querySelector('#list-title').textContent === 'Costco');
+  assert.deepStrictEqual(await page.$$eval('#items .gs-grocery-item .gs-grow', els => els.map(e => e.textContent)), ['Paper towels'], 'Costco trip shows only Costco items');
+  assert.match(await page.textContent('#summary'), /Randall Rd/);
+  await page.click('#store-filter button:has-text("All")');
+  await page.selectOption('select[aria-label="Store for Bread"]', { label: 'Jewel-Osco' });
+  await page.waitForFunction(() => /Bread: Jewel-Osco from now on/.test(document.querySelector('#status').textContent));
+  await page.click('button[aria-label="Remove Paper towels"]');
+  await page.waitForFunction(() => !document.querySelector('#items').textContent.includes('Paper towels'));
+  await page.fill('#item-name', 'paper towels'); await page.click('#add-form button');
+  await page.waitForFunction(() => /under Costco, where it went last time/.test(document.querySelector('#status').textContent));
+  page.once('dialog', d => d.accept());
+  await page.click('button[aria-label="Remove Jewel-Osco"]');
+  await page.waitForFunction(() => /Jewel-Osco removed/.test(document.querySelector('#status').textContent));
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().shopping_items.find(i => i.name === 'Bread').store_id), null, 'removed store\'s items go to Any store');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(150);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Grocery with stores fits a phone');
+  await page.screenshot({ path: path.join(OUT, 'grocery-stores-phone.png'), fullPage: true });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  step('stores: duplicate refused; grouped by store; one trip per chip; store remembered after clearing; removing a store keeps its items');
 
   // 6b. Nutrition: preferences -> plan through the AI gateway -> saved -> grocery
   await page.goto(BASE + '/modules/nutrition/index.html');
@@ -752,6 +793,33 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   assert.strictEqual(await page.isVisible('#activity-panel'), false, 'assistants do not see the activity log');
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find((m) => m.user_id === 'u1' && m.household_id === 'h1').role = 'owner'; window.__fakeDb.save(d); });
   step('Activity: owner sees who did what by day, filter by person or GenieSphere; assistants do not see it');
+
+  // Setup checklist: done steps tick off; hidden stays hidden; assistants never see it.
+  await page.goto(BASE + '/core/dashboard/index.html');
+  await page.waitForFunction(() => document.querySelector('#household-name').textContent === 'Nguyen Home');
+  await page.waitForTimeout(300);
+  assert.strictEqual(await page.isVisible('#setup'), false, 'a fully set-up household shows no checklist');
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_vendors.forEach(v => { v.active = false; }); window.__fakeDb.save(d); });
+  await page.reload();
+  await page.waitForSelector('#setup:not([hidden])');
+  assert.strictEqual(await page.textContent('#setup-count'), '5 of 6', 'only the vendors step is left');
+  assert.strictEqual(await page.textContent('.gs-setup-step.is-next .gs-item-title'), 'Add your vendors and staff');
+  assert.strictEqual(await page.$$eval('.gs-setup-step.is-done', els => els.length), 5);
+  await page.screenshot({ path: path.join(OUT, 'dashboard-setup.png'), fullPage: false });
+  await page.click('#setup-hide');
+  await page.waitForFunction(() => document.querySelector('#setup').hidden);
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#household-name').textContent === 'Nguyen Home');
+  await page.waitForTimeout(300);
+  assert.strictEqual(await page.isVisible('#setup'), false, 'hidden stays hidden');
+  assert.ok(await page.evaluate(() => window.__fakeDb.load().household_member_prefs.some(p => p.user_id === 'u1' && p.household_id === 'h1' && p.setup_hidden_at)), 'hide saved for this person and household');
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_member_prefs = []; d.household_members.find(m => m.user_id === 'u1' && m.household_id === 'h1').role = 'assistant'; window.__fakeDb.save(d); });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#household-name').textContent === 'Nguyen Home');
+  await page.waitForTimeout(300);
+  assert.strictEqual(await page.isVisible('#setup'), false, 'assistants never see the checklist');
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find(m => m.user_id === 'u1' && m.household_id === 'h1').role = 'owner'; window.__fakeDb.save(d); });
+  step('setup checklist: done steps tick off, the next one is highlighted; Hide is remembered; assistants never see it');
 
   // 9. Sign out from the shell
   await page.click('.gs-account-btn');
