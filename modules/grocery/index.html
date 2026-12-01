@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Grocery Genie · GenieSphere</title>
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201c" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201d" />
 </head>
 <body data-gs-shell="grocery">
   <main class="gs-shell">
@@ -13,6 +13,7 @@
         <p class="gs-eyebrow"><span data-gs-icon="cart"></span>Grocery Genie</p>
         <h1 class="gs-title">Shopping <em>list</em></h1>
         <p class="gs-subtitle">Shared with everyone in <span id="household-name">your household</span>. Check items off as you shop.</p>
+        <div id="store-filter" class="gs-seg gs-store-filter" role="group" aria-label="Show items for" hidden></div>
       </div>
     </header>
 
@@ -21,48 +22,82 @@
         <div class="gs-panel-head-left">
           <span class="gs-panel-icon" data-gs-icon="cart"></span>
           <div>
-            <h2 class="gs-panel-title">This week’s list</h2>
+            <h2 id="list-title" class="gs-panel-title">This week’s list</h2>
             <p id="summary" class="gs-panel-sub">Loading…</p>
           </div>
         </div>
         <button id="clear-checked" class="gs-btn" type="button" hidden>Clear checked</button>
       </div>
       <div class="gs-panel-body gs-stack">
-        <form id="add-form" class="gs-row" autocomplete="off">
+        <form id="add-form" class="gs-row gs-grocery-add" autocomplete="off">
           <input id="item-name" class="gs-input gs-grow" placeholder="Add an item (e.g. Milk)" maxlength="200" aria-label="Item" />
-          <input id="item-qty" class="gs-input" placeholder="Qty" maxlength="60" style="width:110px" aria-label="Quantity" />
+          <input id="item-qty" class="gs-input gs-grocery-qty" placeholder="Qty" maxlength="60" aria-label="Quantity" />
+          <select id="item-store" class="gs-input gs-grocery-store" aria-label="Store" hidden></select>
           <button class="gs-btn gs-btn-primary" type="submit">Add</button>
         </form>
         <p id="status" class="gs-status" role="status"></p>
-        <ul id="items" class="gs-list"></ul>
+        <ul id="items" class="gs-list gs-grocery-list"></ul>
       </div>
+    </section>
+
+    <!-- Stores (0023, ADR-033) -->
+    <section id="stores-panel" class="gs-panel">
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="house"></span>
+          <div>
+            <h2 class="gs-panel-title">Your stores</h2>
+            <p class="gs-panel-sub">Sort the list into one trip per store. An item you buy again goes back under the same store.</p>
+          </div>
+        </div>
+      </div>
+      <ul id="stores" class="gs-list gs-panel-body gs-store-list"></ul>
+      <form id="store-form" class="gs-panel-foot gs-store-form" autocomplete="off" novalidate>
+        <input id="store-name" class="gs-input" maxlength="60" placeholder="Store, e.g. Costco" aria-label="Store name" />
+        <input id="store-note" class="gs-input" maxlength="60" placeholder="Which one (optional), e.g. Randall Rd" aria-label="Which location" />
+        <button id="store-add" class="gs-btn gs-btn-primary" type="submit">Add store</button>
+      </form>
     </section>
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201c"></script>
-  <script src="/shared/js/gs-client.js?v=20261201c"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201c"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201c"></script>
-  <script src="/core/household/household.js?v=20261201c"></script>
-  <script src="/modules/grocery/grocery-api.js?v=20261201c"></script>
+  <script src="/shared/js/app-config.js?v=20261201d"></script>
+  <script src="/shared/js/gs-client.js?v=20261201d"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201d"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201d"></script>
+  <script src="/core/household/household.js?v=20261201d"></script>
+  <script src="/modules/grocery/grocery-api.js?v=20261201d"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
-      var state = { householdId: null, listId: null, items: [] };
+      var G = GS.grocery;
+      var ANY = 'any';
+      var state = { householdId: null, listId: null, items: [], stores: [], filter: 'all', editing: null };
       var status = document.getElementById('status');
 
       function db() { return GS.getSupabase(); }
-
+      function $(id) { return document.getElementById(id); }
+      function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text != null) node.textContent = text;
+        return node;
+      }
       function show(message, isError) {
         status.textContent = message || '';
         status.classList.toggle('gs-error', !!isError);
       }
-
+      function storeById(id) { return id ? state.stores.find(function (s) { return s.id === id; }) || null : null; }
+      // Items for a filter: a store id, ANY (no store) or 'all'.
+      function inFilter(item, f) {
+        if (f === 'all') return true;
+        if (f === ANY) return !storeById(item.store_id);
+        return item.store_id === f;
+      }
 
       async function loadItems() {
         var result = await db().from('shopping_items')
-          .select('id, name, quantity, checked')
+          .select('id, name, quantity, checked, store_id')
           .eq('shopping_list_id', state.listId)
           .order('checked', { ascending: true })
           .order('created_at', { ascending: true });
@@ -70,66 +105,181 @@
         state.items = result.data || [];
         render();
       }
-
-      function render() {
-        var list = document.getElementById('items');
-        list.textContent = '';
-        if (!state.items.length) {
-          var empty = document.createElement('li');
-          empty.className = 'gs-muted';
-          empty.textContent = 'The list is empty.';
-          list.appendChild(empty);
-        }
-        state.items.forEach(function (item) {
-          var li = document.createElement('li');
-
-          var box = document.createElement('input');
-          box.type = 'checkbox';
-          box.checked = item.checked;
-          box.setAttribute('aria-label', 'Got ' + item.name);
-          box.addEventListener('change', function () { toggle(item, box.checked); });
-
-          var label = document.createElement('span');
-          label.className = 'gs-grow' + (item.checked ? ' gs-done' : '');
-          label.textContent = item.name;
-
-          li.appendChild(box);
-          li.appendChild(label);
-
-          if (item.quantity) {
-            var qty = document.createElement('span');
-            qty.className = 'gs-muted';
-            qty.textContent = item.quantity;
-            li.appendChild(qty);
-          }
-
-          var remove = document.createElement('button');
-          remove.type = 'button';
-          remove.className = 'gs-link-btn';
-          remove.textContent = 'Remove';
-          remove.setAttribute('aria-label', 'Remove ' + item.name);
-          remove.addEventListener('click', function () { removeItem(item); });
-          li.appendChild(remove);
-
-          list.appendChild(li);
-        });
-
-        var checked = state.items.filter(function (i) { return i.checked; }).length;
-        document.getElementById('summary').textContent = state.items.length
-          ? (state.items.length - checked) + ' to get · ' + checked + ' checked'
-          : 'Nothing on the list yet';
-        document.getElementById('clear-checked').hidden = checked === 0;
+      async function loadAll() {
+        state.stores = await G.listStores(state.householdId);
+        if (state.filter !== 'all' && state.filter !== ANY && !storeById(state.filter)) state.filter = 'all';
+        renderStores();
+        await loadItems();
       }
 
-      async function addItem(name, quantity) {
+      // ── Store chips: All · Costco · Jewel-Osco · Any store ──
+      function renderFilter() {
+        var box = $('store-filter');
+        box.textContent = '';
+        box.hidden = !state.stores.length;
+        if (box.hidden) return;
+        var open = state.items.filter(function (i) { return !i.checked; });
+        var chips = [['all', 'All']].concat(state.stores.map(function (s) { return [s.id, s.name]; }));
+        if (open.some(function (i) { return !storeById(i.store_id); })) chips.push([ANY, 'Any store']);
+        chips.forEach(function (c) {
+          var n = open.filter(function (i) { return inFilter(i, c[0]); }).length;
+          var b = el('button', 'gs-seg-btn', c[1] + ' · ' + n);
+          b.type = 'button';
+          b.setAttribute('aria-pressed', String(state.filter === c[0]));
+          b.addEventListener('click', function () { state.filter = c[0]; render(); });
+          box.appendChild(b);
+        });
+      }
+
+      function storePicker(value, label) {
+        var s = el('select', 'gs-input gs-item-store');
+        s.setAttribute('aria-label', label);
+        s.appendChild(new Option('Any store', ''));
+        state.stores.forEach(function (st) { s.appendChild(new Option(st.name, st.id)); });
+        s.value = storeById(value) ? value : '';
+        return s;
+      }
+
+      function itemRow(item) {
+        var li = el('li', 'gs-grocery-item');
+        var box = el('input');
+        box.type = 'checkbox';
+        box.checked = item.checked;
+        box.setAttribute('aria-label', 'Got ' + item.name);
+        box.addEventListener('change', function () { toggle(item, box.checked); });
+        li.appendChild(box);
+        li.appendChild(el('span', 'gs-grow' + (item.checked ? ' gs-done' : ''), item.name));
+        if (item.quantity) li.appendChild(el('span', 'gs-muted', item.quantity));
+        if (state.stores.length) {
+          var pick = storePicker(item.store_id, 'Store for ' + item.name);
+          pick.addEventListener('change', async function () {
+            pick.disabled = true;
+            try {
+              await G.setItemStore(item.id, pick.value || null);
+              var st = storeById(pick.value);
+              show(item.name + (st ? ': ' + st.name + ' from now on.' : ': any store.'));
+              await loadItems();
+            } catch (err) { show(err.message, true); pick.disabled = false; }
+          });
+          li.appendChild(pick);
+        }
+        var remove = el('button', 'gs-link-btn', 'Remove');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', 'Remove ' + item.name);
+        remove.addEventListener('click', function () { removeItem(item); });
+        li.appendChild(remove);
+        return li;
+      }
+
+      function render() {
+        renderFilter();
+        var list = $('items');
+        list.textContent = '';
+        var shown = state.items.filter(function (i) { return inFilter(i, state.filter); });
+        if (!shown.length) {
+          list.appendChild(el('li', 'gs-muted', state.items.length ? 'Nothing for this store.' : 'The list is empty.'));
+        } else if (state.filter === 'all' && state.stores.length) {
+          // One group per store in order, then items for any store.
+          state.stores.concat([null]).forEach(function (st) {
+            var group = shown.filter(function (i) { return st ? i.store_id === st.id : !storeById(i.store_id); });
+            if (!group.length) return;
+            var left = group.filter(function (i) { return !i.checked; }).length;
+            list.appendChild(el('li', 'gs-store-head', G.storeLabel(st) + (left ? ' · ' + left + ' to get' : ' · done')));
+            group.forEach(function (i) { list.appendChild(itemRow(i)); });
+          });
+        } else {
+          shown.forEach(function (i) { list.appendChild(itemRow(i)); });
+        }
+
+        var checked = shown.filter(function (i) { return i.checked; }).length;
+        var st = storeById(state.filter);
+        $('list-title').textContent = st ? st.name : (state.filter === ANY ? 'Any store' : 'This week’s list');
+        $('summary').textContent = shown.length
+          ? (shown.length - checked) + ' to get · ' + checked + ' checked' + (st && st.note ? ' · ' + st.note : '')
+          : (state.items.length ? 'Nothing here yet' : 'Nothing on the list yet');
+        $('clear-checked').hidden = !state.items.some(function (i) { return i.checked; });
+
+        // New items go to the store being shown.
+        var add = $('item-store');
+        add.hidden = !state.stores.length;
+        if (state.stores.length) {
+          var keep = st ? st.id : '';
+          add.textContent = '';
+          add.appendChild(new Option(state.filter === 'all' ? 'Usual store' : 'Any store', ''));
+          state.stores.forEach(function (s) { add.appendChild(new Option(s.name, s.id)); });
+          add.value = keep;
+        }
+      }
+
+      // ── Stores panel ──
+      function renderStores() {
+        var list = $('stores');
+        list.textContent = '';
+        if (!state.stores.length) {
+          list.appendChild(el('li', 'gs-muted gs-store-empty', 'Add the stores you shop at. You can sort each item into a store.'));
+        }
+        state.stores.forEach(function (s) {
+          var li = el('li', 'gs-store-row');
+          if (state.editing === s.id) {
+            var name = el('input', 'gs-input'); name.maxLength = 60; name.value = s.name; name.setAttribute('aria-label', 'Store name');
+            var note = el('input', 'gs-input'); note.maxLength = 60; note.value = s.note || ''; note.placeholder = 'Which one (optional)';
+            note.setAttribute('aria-label', 'Which location');
+            var save = el('button', 'gs-btn gs-btn-primary gs-btn-sm', 'Save'); save.type = 'button';
+            var cancel = el('button', 'gs-link-btn', 'Cancel'); cancel.type = 'button';
+            save.addEventListener('click', async function () {
+              save.disabled = true;
+              try { await G.updateStore(s.id, { name: name.value, note: note.value }); state.editing = null; show('Saved.'); await loadAll(); }
+              catch (err) { show(err.message, true); save.disabled = false; }
+            });
+            cancel.addEventListener('click', function () { state.editing = null; renderStores(); });
+            li.appendChild(name); li.appendChild(note); li.appendChild(save); li.appendChild(cancel);
+          } else {
+            var text = el('div', 'gs-grow');
+            text.appendChild(el('p', 'gs-item-title', s.name));
+            var count = state.items.filter(function (i) { return i.store_id === s.id && !i.checked; }).length;
+            text.appendChild(el('p', 'gs-item-detail', [s.note, count ? count + ' to get' : 'nothing on the list'].filter(Boolean).join(' · ')));
+            li.appendChild(text);
+            var edit = el('button', 'gs-link-btn', 'Edit'); edit.type = 'button';
+            edit.setAttribute('aria-label', 'Edit ' + s.name);
+            edit.addEventListener('click', function () { state.editing = s.id; renderStores(); });
+            var rm = el('button', 'gs-link-btn gs-link-quiet', 'Remove'); rm.type = 'button';
+            rm.setAttribute('aria-label', 'Remove ' + s.name);
+            rm.addEventListener('click', async function () {
+              if (!window.confirm('Remove ' + s.name + '? Its items stay on the list under “Any store”.')) return;
+              rm.disabled = true;
+              try { await G.removeStore(s.id); show(s.name + ' removed. Its items are under “Any store”.'); await loadAll(); }
+              catch (err) { show(err.message, true); rm.disabled = false; }
+            });
+            li.appendChild(edit); li.appendChild(rm);
+          }
+          list.appendChild(li);
+        });
+      }
+      $('store-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        $('store-add').disabled = true;
+        try {
+          var s = await G.addStore(state.householdId, { name: $('store-name').value, note: $('store-note').value });
+          $('store-name').value = ''; $('store-note').value = '';
+          show(s.name + ' added. Pick it on any item, or tap it above to see that trip.');
+          await loadAll();
+        } catch (err) { show(err.message, true); }
+        finally { $('store-add').disabled = false; }
+      });
+
+      // ── Items ──
+      async function addItem(name, quantity, storeId) {
         var result = await db().from('shopping_items').insert({
           shopping_list_id: state.listId,
           household_id: state.householdId,
           name: name,
-          quantity: quantity || null
-        });
+          quantity: quantity || null,
+          store_id: storeId || null
+        }).select('store_id');
         if (result.error) throw result.error;
         await loadItems();
+        var got = result.data && result.data[0] && storeById(result.data[0].store_id);
+        return { remembered: !storeId && got ? got : null };
       }
 
       async function toggle(item, checked) {
@@ -150,22 +300,23 @@
         } catch (err) { show(err.message, true); }
       }
 
-      document.getElementById('add-form').addEventListener('submit', async function (event) {
+      $('add-form').addEventListener('submit', async function (event) {
         event.preventDefault();
-        var nameInput = document.getElementById('item-name');
-        var qtyInput = document.getElementById('item-qty');
+        var nameInput = $('item-name');
+        var qtyInput = $('item-qty');
         var name = nameInput.value.trim();
         if (!name) { nameInput.focus(); return; }
         try {
           show('');
-          await addItem(name, qtyInput.value.trim());
+          var out = await addItem(name, qtyInput.value.trim(), $('item-store').value || null);
+          if (out.remembered) show('Added ' + name + ' under ' + out.remembered.name + ', where it went last time.');
           nameInput.value = '';
           qtyInput.value = '';
           nameInput.focus();
         } catch (err) { show(err.message, true); }
       });
 
-      document.getElementById('clear-checked').addEventListener('click', async function () {
+      $('clear-checked').addEventListener('click', async function () {
         try {
           var result = await db().from('shopping_items').delete()
             .eq('shopping_list_id', state.listId).eq('checked', true);
@@ -182,7 +333,7 @@
       // Pick up changes other household members made while this tab was hidden.
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible' && state.listId) {
-          loadItems().catch(function (err) { show(err.message, true); });
+          loadAll().catch(function (err) { show(err.message, true); });
         }
       });
 
@@ -193,13 +344,15 @@
           var ctx = await GS.household.current();
           if (!ctx) {
             show('You need to be part of a household to use Grocery Genie.', true);
-            document.getElementById('add-form').hidden = true;
+            $('add-form').hidden = true;
+            $('stores-panel').hidden = true;
             return;
           }
           state.householdId = ctx.householdId;
-          document.getElementById('household-name').textContent = ctx.name;
-          state.listId = await GS.grocery.activeListId(ctx.householdId);
-          await loadItems();
+          $('household-name').textContent = ctx.name;
+          state.listId = await G.activeListId(ctx.householdId);
+          await loadAll();
+          GS.shell.revealHash();
         } catch (err) {
           show(err.message || 'Could not load the list.', true);
         }

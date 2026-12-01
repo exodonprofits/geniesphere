@@ -4,7 +4,7 @@
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(KEY));
-      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets', 'household_vendors', 'household_activity'].concat(BENEFIT_TABLES).forEach(function (t) { s[t] = s[t] || []; }); seedCatalog(s); return s; }
+      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets', 'household_vendors', 'household_activity', 'household_stores', 'household_member_prefs', 'item_store_memory'].concat(BENEFIT_TABLES).forEach(function (t) { s[t] = s[t] || []; }); seedCatalog(s); return s; }
     } catch (e) {}
     return {
       session: null,
@@ -18,7 +18,7 @@
         { id: 't2', household_id: 'h1', title: 'Old done task', status: 'done', completed_at: '2026-10-01T00:00:00Z', due_at: null }
       ],
       shopping_lists: [], shopping_items: [],
-      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], household_vendors: [], household_activity: [], seq: 0,
+      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], household_vendors: [], household_activity: [], household_stores: [], household_member_prefs: [], item_store_memory: [], seq: 0,
       benefits_card_catalog: [], benefits_catalog_versions: [], benefits_user_cards: [], benefits_card_benefits: [], benefits_enrollments: [], benefits_periods: [], benefits_usage: []
     };
   }
@@ -138,6 +138,20 @@
       logActivity(db, uid, row.household_id, 'home', 'upkeep_vendor', v ? 'set ' + v.name + ' to do ' + q(row.title) : 'cleared who does ' + q(row.title), row.id);
     }
   }
+  // Mirrors 0023: an item added with no store goes under the remembered one;
+  // choosing a store remembers it, "Any store" forgets it.
+  function itemKey(n) { return String(n || '').trim().replace(/\s+/g, ' ').toLowerCase(); }
+  function storeDefault(db, row) {
+    if (row.store_id) return;
+    var m = db.item_store_memory.find(function (x) { return x.household_id === row.household_id && x.key === itemKey(row.name); });
+    var st = m && db.household_stores.find(function (s) { return s.id === m.store_id && s.active !== false; });
+    row.store_id = st ? st.id : null;
+  }
+  function storeRemember(db, row, before) {
+    if (!('store_id' in row)) return;
+    db.item_store_memory = db.item_store_memory.filter(function (x) { return !(x.household_id === row.household_id && x.key === itemKey(row.name)); });
+    if (row.store_id) db.item_store_memory.push({ household_id: row.household_id, key: itemKey(row.name), store_id: row.store_id });
+  }
   window.__fakeDb = { load: load, save: save };
 
   function Query(table, db) {
@@ -174,6 +188,7 @@
     var adults = db.household_members.filter(function (m) { return m.user_id === uid && (m.role === 'owner' || m.role === 'adult'); }).map(function (m) { return m.household_id; });
     function visible(r) {
       if (self.t === 'household_invites') return owned.indexOf(r.household_id) !== -1;
+      if (self.t === 'household_member_prefs') return r.user_id === uid && mine.indexOf(r.household_id) !== -1;
       if (self.t === 'household_notifications' || self.t === 'notification_prefs') return r.user_id === uid && (mine.indexOf(r.household_id) !== -1 || adv.indexOf(r.household_id) !== -1);
       if (self.t === 'households') return mine.indexOf(r.id) !== -1 || adv.indexOf(r.id) !== -1 || r.owner_id === uid;
       if (self.t === 'household_members') return mine.indexOf(r.household_id) !== -1 || r.user_id === uid || (adv.indexOf(r.household_id) !== -1 && r.role === 'owner');
@@ -191,6 +206,10 @@
       var list = Array.isArray(this.payload) ? this.payload : [this.payload], out = [];
       for (var i = 0; i < list.length; i++) {
         var row = Object.assign({}, list[i]);
+        if (this.t === 'household_member_prefs') { if (!row.user_id) row.user_id = uid; if (row.user_id !== uid) return { data: null, error: { message: 'new row violates row-level security policy', code: '42501' } }; }
+        if (this.t === 'household_stores' && db.household_stores.some(function (x) { return x.household_id === row.household_id && x.active !== false && x.name.toLowerCase() === String(row.name).toLowerCase(); }))
+          return { data: null, error: { message: 'duplicate key value violates unique constraint "household_stores_name_idx"', code: '23505' } };
+        if (this.t === 'shopping_items') storeDefault(db, row);
         if (this.t === 'benefits_card_catalog' || this.t === 'benefits_catalog_versions' || this.t === 'household_activity') return { data: null, error: { message: 'permission denied for table ' + this.t, code: '42501' } };
         if (this.t === 'household_vendors' && /(code|pin|passcode|password|combo|combination)[^0-9a-z]{0,4}[0-9]{3,}/i.test(row.notes || ''))
           return { data: null, error: { message: 'new row for relation "household_vendors" violates check constraint "household_vendors_notes_no_codes"', code: '23514' } };
@@ -212,7 +231,8 @@
         if (this.op === 'upsert') { var keys = this.conflict; var ex = rows.find(function (r) { return keys.every(function (k) { return r[k] === row[k]; }); }); if (ex) { if (!this.ignoreDup) Object.assign(ex, row); out.push(ex); continue; } }
         if (!row.id && this.t !== 'user_household_context') row.id = this.t + '-' + (++db.seq);
         if (this.t === 'shopping_items') { if (row.checked === undefined) row.checked = false; }
-        if ((this.t === 'home_maintenance_items' || this.t === 'household_assets' || this.t === 'benefits_card_benefits' || this.t === 'household_vendors') && row.active === undefined) row.active = true;
+        if ((this.t === 'home_maintenance_items' || this.t === 'household_assets' || this.t === 'benefits_card_benefits' || this.t === 'household_vendors' || this.t === 'household_stores') && row.active === undefined) row.active = true;
+        if (this.t === 'household_stores' && row.position === undefined) row.position = 0;
         if (this.t === 'benefits_enrollments') { if (!row.state) row.state = 'unknown'; if (row.reminders_off === undefined) row.reminders_off = false; }
         if (this.t === 'benefits_periods' && !row.eligibility) row.eligibility = 'unknown';
         if (this.t === 'benefits_user_cards') { if (!row.usage) row.usage = 'personal'; if (row.archived_at === undefined) row.archived_at = null; }
@@ -220,6 +240,7 @@
         rows.push(row); out.push(row);
         if (this.t === 'household_tasks') notifyAssigned(db, row, null, uid);
         activityFor(db, this.t, row, null, uid);
+        if (this.t === 'shopping_items' && row.store_id) storeRemember(db, row, null);
       }
       if (this.t === 'home_maintenance_items') homeSync(db);
       save(db);
@@ -246,6 +267,12 @@
         Object.assign(r, self.payload);
         if (self.t === 'household_tasks') { homeTaskDone(db, r); notifyAssigned(db, r, before, uid); }
         activityFor(db, self.t, r, snapshot, uid);
+        if (self.t === 'shopping_items' && 'store_id' in self.payload) storeRemember(db, r, snapshot);
+        // 0023: removing a store sends its items to "Any store" and forgets it.
+        if (self.t === 'household_stores' && snapshot.active !== false && r.active === false) {
+          db.shopping_items.forEach(function (i) { if (i.store_id === r.id) i.store_id = null; });
+          db.item_store_memory = db.item_store_memory.filter(function (x) { return x.store_id !== r.id; });
+        }
         // 0020: removing a vendor unlinks its upkeep.
         if (self.t === 'household_vendors' && snapshot.active && r.active === false)
           db.home_maintenance_items.forEach(function (i) { if (i.vendor_id === r.id) i.vendor_id = null; });

@@ -248,3 +248,27 @@ Settings shows an "Activity" panel (owner and adults) grouped by day, filterable
 **ADR-027 addendum (2026-12-01):** Benefits reminders may now be emailed, but only in the card owner's own morning briefing, under "Your benefits · only you see this", and only if they switched the briefing on. Nobody else's email ever includes them.
 
 **Reason:** The research's core promise is an attention briefing: one short, trustworthy list of what needs the owner today. Email reaches the owner without opening the app; opt-in and skipping quiet days keep it from becoming noise.
+
+## ADR-033 — Stores in Grocery
+
+**Decision:** Migration 0023 adds `household_stores`, the household's own stores: a name, plus an optional short note such as "Randall Rd". There are no addresses, place IDs or map lookups, so where the family shops never leaves GenieSphere. Owner decisions 2026-12-01:
+- **Who edits:** everyone in the household (owner, adults, assistant) adds, renames and removes stores. Advisers never see Grocery. Removing a store sets `active = false`, moves its items to "Any store" and forgets it.
+- **List view:** items are grouped by store, with "Any store" last, and a chip per store filters the list to one trip. Each item has a store picker. New items go to the store being shown.
+- **Remember:** `household_item_stores` keeps the last store per item name (case and spacing ignored). An item added again without a store, by a person, Genie or the meal planner, goes under that store. Choosing "Any store" forgets it. Only triggers read or write this table; the browser has no access.
+- `shopping_items.store_id` must be a store of the same household (composite foreign key). This replaces the never-applied `store_preferences` draft in 0002.
+
+**Reason:** Segment B households shop at several stores and often delegate the shopping. One list per trip is what the assistant actually needs, and remembering stores means sorting the list once rather than every week.
+
+## ADR-034 — First-run setup checklist
+
+**Decision:** The dashboard shows owners and adults a "Get your household set up" card with six steps, each done when the data exists:
+1. a home or vehicle
+2. its upkeep
+3. vendors or staff
+4. stores
+5. a second member or an open invitation (owner only)
+6. the person's own morning briefing
+
+Each step links to the right page section (`GS.shell.revealHash`). The card shows progress, highlights the next step, and disappears once every step is done. "Hide for now" saves `household_member_prefs.setup_hidden_at` (0023) for that person and household, so it stays hidden on every device. Assistants and advisers never see the card.
+
+**Reason:** GenieSphere is sold as a done-for-you setup. A new household should look set up within minutes, and the features of the last releases (vendors, stores, advisers, the briefing) need to be easy to discover.

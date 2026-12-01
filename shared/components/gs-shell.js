@@ -310,7 +310,16 @@
     document.body.classList.add('gs-has-genie-fab');
   }
 
-  window.GenieSphere.shell = { mount: mount, nav: NAV, icon: icon, fillIcons: fillIcons };
+  // Pages that show sections only after loading call this so links such as
+  // /modules/home/index.html#vendor-panel land on the right section.
+  function revealHash() {
+    var id = (location.hash || '').slice(1);
+    if (!/^[A-Za-z][\w-]{0,40}$/.test(id)) return;
+    var target = document.getElementById(id);
+    if (target && !target.hidden) target.scrollIntoView({ block: 'start' });
+  }
+
+  window.GenieSphere.shell = { mount: mount, nav: NAV, icon: icon, fillIcons: fillIcons, revealHash: revealHash };
 
   // Fill <span data-gs-icon="cart"></span> placeholders with the shared icons.
   function fillIcons(root) {
