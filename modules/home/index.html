@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Home upkeep · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201a" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201b" />
 </head>
 <body data-gs-shell="home">
   <main class="gs-shell">
@@ -21,6 +21,55 @@
 
     <!-- One card per place or vehicle -->
     <div id="assets"></div>
+
+    <!-- Vendors & staff (0020, ADR-030) -->
+    <section id="vendor-panel" class="gs-panel" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="users"></span>
+          <div>
+            <h2 class="gs-panel-title">Vendors &amp; staff</h2>
+            <p class="gs-panel-sub">Who looks after your homes and vehicles. Tap to call or text, and pick who does each job.</p>
+          </div>
+        </div>
+        <span id="vendor-count" class="gs-pill gs-pill-lg" hidden></span>
+      </div>
+      <ul id="vendors" class="gs-list gs-panel-body gs-people gs-vendors"></ul>
+      <form id="vendor-form" class="gs-panel-body gs-form-grid gs-vendor-form" novalidate hidden>
+        <div id="v-kind" class="gs-seg gs-seg-inline gs-span-all" role="group" aria-label="Vendor or staff">
+          <button type="button" class="gs-seg-btn" data-kind="vendor" aria-pressed="true">Vendor</button>
+          <button type="button" class="gs-seg-btn" data-kind="staff" aria-pressed="false">Staff</button>
+        </div>
+        <label class="gs-label">Name
+          <input id="v-name" class="gs-input" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Joe’s HVAC" />
+        </label>
+        <label class="gs-label">Trade or role
+          <input id="v-trade" class="gs-input" type="text" maxlength="40" autocomplete="off" list="v-trades" placeholder="e.g. HVAC" />
+          <datalist id="v-trades"></datalist>
+        </label>
+        <label class="gs-label">Phone <span class="gs-label-hint">(optional)</span>
+          <input id="v-phone" class="gs-input" type="tel" maxlength="30" autocomplete="off" placeholder="(630) 555-0142" />
+        </label>
+        <label class="gs-label">Email <span class="gs-label-hint">(optional)</span>
+          <input id="v-email" class="gs-input" type="email" maxlength="254" autocomplete="off" placeholder="name@example.com" />
+        </label>
+        <label class="gs-label">Company <span class="gs-label-hint">(optional)</span>
+          <input id="v-company" class="gs-input" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Fox Valley Heating" />
+        </label>
+        <label class="gs-label gs-span-all">Notes <span class="gs-label-hint">(optional)</span>
+          <textarea id="v-notes" class="gs-input gs-textarea" maxlength="300" rows="2" placeholder="e.g. Comes Tuesdays; ask for Rick."></textarea>
+        </label>
+        <p class="gs-hint gs-span-all gs-never-store">Never put alarm, gate or door codes, PINs or passwords here. Share those with the person directly.</p>
+        <div class="gs-span-all gs-vendor-form-foot">
+          <button id="v-save" class="gs-btn gs-btn-primary" type="submit">Save</button>
+          <button id="v-cancel" class="gs-btn" type="button">Cancel</button>
+        </div>
+      </form>
+      <div id="vendor-foot" class="gs-panel-foot">
+        <span id="vendor-note">Plumber, HVAC, landscaper, housekeeper… everyone you call.</span>
+        <button id="vendor-add" class="gs-btn gs-btn-primary gs-btn-sm" type="button">Add someone</button>
+      </div>
+    </section>
 
     <!-- Choose upkeep for a new place or vehicle -->
     <section id="setup-panel" class="gs-panel" hidden>
@@ -76,17 +125,18 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201a"></script>
-  <script src="/shared/js/gs-client.js?v=20261201a"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201a"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201a"></script>
-  <script src="/core/household/household.js?v=20261201a"></script>
-  <script src="/modules/home/home-api.js?v=20261201a"></script>
+  <script src="/shared/js/app-config.js?v=20261201b"></script>
+  <script src="/shared/js/gs-client.js?v=20261201b"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201b"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201b"></script>
+  <script src="/core/household/household.js?v=20261201b"></script>
+  <script src="/modules/home/home-api.js?v=20261201b"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
       var H = GS.home;
-      var state = { ctx: null, canEdit: false, assets: [], items: [], filter: 'all', open: {}, setupFor: null, kind: 'place', adding: {} };
+      var state = { ctx: null, canEdit: false, assets: [], items: [], vendors: [], filter: 'all', open: {}, setupFor: null, kind: 'place', adding: {},
+                    vendorKind: 'vendor', editing: null };
       var PLACEHOLDERS = {
         place: ['e.g. Main house, Lake house', 'e.g. South Elgin'],
         vehicle: ['e.g. F-150', 'e.g. 2022 Ford F-150']
@@ -138,14 +188,129 @@
         });
       }
 
+      // ── Vendors & staff ──
+      function vendorById(id) { return id ? state.vendors.find(function (v) { return v.id === id; }) || null : null; }
+      // "· Joe's HVAC" in an upkeep row; a call link when there's a number.
+      function vendorLink(v) {
+        var href = H.telHref(v.phone);
+        var node = el(href ? 'a' : 'span', 'gs-upkeep-vendor', v.name);
+        if (href) { node.href = href; node.setAttribute('aria-label', 'Call ' + v.name); }
+        return node;
+      }
+      function vendorPicker(item) {
+        var pick = el('select', 'gs-input gs-upkeep-every gs-upkeep-who');
+        pick.setAttribute('aria-label', 'Who does it: ' + item.title);
+        pick.appendChild(new Option('Who does it?', ''));
+        state.vendors.forEach(function (v) { pick.appendChild(new Option(v.name + (v.trade ? ' · ' + v.trade : ''), v.id)); });
+        pick.value = vendorById(item.vendor_id) ? item.vendor_id : '';
+        pick.addEventListener('change', async function () {
+          pick.disabled = true;
+          var v = vendorById(pick.value);
+          try {
+            await H.setVendor(item.id, v ? v.id : null);
+            show(v ? item.title + ': ' + v.name + ' does it.' : item.title + ': no one set.');
+            await load();
+          } catch (err) { show(err.message, true); pick.disabled = false; }
+        });
+        return pick;
+      }
+      function contactButton(href, iconName, label, aria) {
+        var a = el('a', 'gs-btn gs-btn-sm gs-contact-btn');
+        a.href = href;
+        a.setAttribute('aria-label', aria);
+        a.appendChild(icon(iconName, 'gs-contact-icon'));
+        a.appendChild(el('span', null, label));
+        return a;
+      }
+      function vendorRow(v) {
+        var li = el('li', 'gs-person gs-vendor');
+        li.appendChild(el('span', 'gs-avatar gs-person-avatar', (v.name.trim().charAt(0) || '?').toUpperCase()));
+        var text = el('div', 'gs-grow gs-vendor-main');
+        text.appendChild(el('p', 'gs-item-title', v.name + (v.company && v.company !== v.name ? ' · ' + v.company : '')));
+        var jobs = state.items.filter(function (i) { return i.vendor_id === v.id; }).map(function (i) { return i.title; });
+        var detail = [v.kind === 'staff' ? 'Staff' + (v.trade ? ' · ' + v.trade : '') : (v.trade || 'Vendor')];
+        if (jobs.length) detail.push(jobs.length <= 2 ? jobs.join(', ') : jobs.slice(0, 2).join(', ') + ' +' + (jobs.length - 2));
+        text.appendChild(el('p', 'gs-item-detail', detail.join(' · ')));
+        if (v.notes) text.appendChild(el('p', 'gs-item-detail gs-vendor-notes', v.notes));
+        li.appendChild(text);
+
+        var actions = el('div', 'gs-person-actions gs-vendor-actions');
+        var tel = H.telHref(v.phone), sms = H.smsHref(v.phone);
+        if (tel) actions.appendChild(contactButton(tel, 'phone', 'Call', 'Call ' + v.name + ' at ' + v.phone));
+        if (sms) actions.appendChild(contactButton(sms, 'chat', 'Text', 'Text ' + v.name));
+        if (v.email) actions.appendChild(contactButton('mailto:' + v.email, 'mail', 'Email', 'Email ' + v.name));
+        if (!state.readOnly) {
+          var edit = el('button', 'gs-link-btn', 'Edit');
+          edit.type = 'button';
+          edit.setAttribute('aria-label', 'Edit ' + v.name);
+          edit.addEventListener('click', function () { openVendorForm(v); });
+          actions.appendChild(edit);
+        }
+        if (state.canEdit) {
+          var rm = el('button', 'gs-link-btn gs-link-quiet', 'Remove');
+          rm.type = 'button';
+          rm.setAttribute('aria-label', 'Remove ' + v.name);
+          rm.addEventListener('click', async function () {
+            if (!window.confirm('Remove ' + v.name + ' from your list?' + (jobs.length ? ' Their upkeep will show no one set.' : ''))) return;
+            rm.disabled = true;
+            try { await H.removeVendor(v.id); show(v.name + ' was removed from your list.'); await load(); }
+            catch (err) { show(err.message, true); rm.disabled = false; }
+          });
+          actions.appendChild(rm);
+        }
+        li.appendChild(actions);
+        return li;
+      }
+      function renderVendors() {
+        var list = $('vendors');
+        list.textContent = '';
+        state.vendors.forEach(function (v) { list.appendChild(vendorRow(v)); });
+        if (!state.vendors.length) {
+          var li = el('li', 'gs-empty gs-vendor-empty', state.readOnly ? 'No vendors or staff listed yet.'
+            : 'Add the people you call: the plumber, the HVAC company, the landscaper, the housekeeper.');
+          list.appendChild(li);
+        }
+        $('vendor-count').hidden = !state.vendors.length;
+        $('vendor-count').textContent = state.vendors.length + (state.vendors.length === 1 ? ' contact' : ' contacts');
+      }
+      function setVendorKind(kind) {
+        state.vendorKind = kind;
+        $('v-kind').querySelectorAll('.gs-seg-btn').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.kind === kind)); });
+        $('v-name').placeholder = kind === 'staff' ? 'e.g. Maria' : 'e.g. Joe’s HVAC';
+        $('v-trade').placeholder = kind === 'staff' ? 'e.g. Housekeeper' : 'e.g. HVAC';
+      }
+      function openVendorForm(v) {
+        state.editing = v || null;
+        setVendorKind(v ? v.kind : 'vendor');
+        $('v-name').value = v ? v.name : '';
+        $('v-trade').value = v ? v.trade || '' : '';
+        $('v-company').value = v ? v.company || '' : '';
+        $('v-phone').value = v ? v.phone || '' : '';
+        $('v-email').value = v ? v.email || '' : '';
+        $('v-notes').value = v ? v.notes || '' : '';
+        $('v-save').textContent = v ? 'Save changes' : 'Add to list';
+        $('vendor-form').hidden = false;
+        $('vendor-foot').hidden = true;
+        $('v-name').focus();
+        $('vendor-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      function closeVendorForm() {
+        state.editing = null;
+        $('vendor-form').hidden = true;
+        $('vendor-foot').hidden = false;
+      }
+
       // ── One card per place or vehicle ──
       function itemRow(item) {
         var st = H.status(item, new Date());
         var li = el('li', 'gs-upkeep');
         var main = el('div', 'gs-upkeep-main');
         main.appendChild(el('p', 'gs-task-title', item.title));
-        main.appendChild(el('p', 'gs-task-meta', (item.is_renewal ? 'Renews ' + H.frequencyLabel(item.every_days).toLowerCase() : H.frequencyLabel(item.every_days)) +
-          (item.last_done ? ' · last done ' + shortDate(item.last_done) : '')));
+        var meta = el('p', 'gs-task-meta', (item.is_renewal ? 'Renews ' + H.frequencyLabel(item.every_days).toLowerCase() : H.frequencyLabel(item.every_days)) +
+          (item.last_done ? ' · last done ' + shortDate(item.last_done) : ''));
+        var vendor = vendorById(item.vendor_id);
+        if (vendor) meta.appendChild(vendorLink(vendor));
+        main.appendChild(meta);
         li.appendChild(main);
         li.appendChild(el('span', 'gs-pill ' + st.tone, st.label));
 
@@ -164,7 +329,9 @@
         // Advisers only look (ADR-029); assistants mark upkeep done; schedules are for adults (ADR-026).
         if (state.readOnly) return li;
         actions.appendChild(done);
-        if (!state.canEdit) { li.appendChild(actions); return li; }
+        // Who does it goes last: on phones it wraps under Done / frequency / ×.
+        var who = state.vendors.length ? vendorPicker(item) : null;
+        if (!state.canEdit) { if (who) actions.appendChild(who); li.appendChild(actions); return li; }
         var every = frequencySelect(item.every_days, 'How often: ' + item.title);
         every.addEventListener('change', async function () {
           every.disabled = true;
@@ -187,6 +354,7 @@
           catch (err) { show(err.message, true); remove.disabled = false; }
         });
         actions.appendChild(remove);
+        if (who) actions.appendChild(who);
         li.appendChild(actions);
         return li;
       }
@@ -419,16 +587,42 @@
         finally { $('as-btn').disabled = false; }
       });
 
+      $('v-kind').addEventListener('click', function (e) {
+        var b = e.target.closest('.gs-seg-btn');
+        if (b) setVendorKind(b.dataset.kind);
+      });
+      $('vendor-add').addEventListener('click', function () { openVendorForm(null); });
+      $('v-cancel').addEventListener('click', closeVendorForm);
+      $('v-notes').addEventListener('input', function () {
+        $('v-notes').setCustomValidity(H.checkNotes($('v-notes').value) || '');
+      });
+      $('vendor-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var editing = state.editing;
+        $('v-save').disabled = true;
+        try {
+          var saved = await H.saveVendor(state.ctx.householdId, { id: editing && editing.id, kind: state.vendorKind, name: $('v-name').value,
+            trade: $('v-trade').value, company: $('v-company').value, phone: $('v-phone').value, email: $('v-email').value, notes: $('v-notes').value });
+          show(editing ? saved.name + ' was updated.' : saved.name + ' was added. Pick them under “Who does it?” on any upkeep.');
+          closeVendorForm();
+          await load();
+        } catch (err) { show(err.message, true); }
+        finally { $('v-save').disabled = false; }
+      });
+
       async function load() {
-        var both = await Promise.all([H.listAssets(state.ctx.householdId), H.list(state.ctx.householdId)]);
-        state.assets = both[0];
-        state.items = both[1];
+        var all = await Promise.all([H.listAssets(state.ctx.householdId), H.list(state.ctx.householdId), H.listVendors(state.ctx.householdId)]);
+        state.assets = all[0];
+        state.items = all[1];
+        state.vendors = all[2];
         renderFilter();
         renderAssets();
+        renderVendors();
       }
 
       (async function init() {
         H.USES.forEach(function (u) { $('as-usage').appendChild(new Option(u[1], u[0])); });
+        H.TRADES.forEach(function (t) { $('v-trades').appendChild(new Option(t)); });
         setKind('place');
         try {
           var session = await GS.auth.requireSession();
@@ -442,6 +636,9 @@
           // Assistants see homes and vehicles and mark upkeep done; adults add and change them.
           $('asset-panel').hidden = !state.canEdit;
           $('assistant-note').hidden = state.canEdit || state.readOnly;
+          // Everyone who sees Home sees the list; advisers can't add or edit (ADR-030).
+          $('vendor-panel').hidden = false;
+          $('vendor-foot').hidden = state.readOnly;
           await load();
         } catch (err) {
           show(err.message || 'Could not load Home Genie.', true);

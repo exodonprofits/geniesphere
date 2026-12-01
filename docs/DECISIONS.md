@@ -209,3 +209,30 @@ Migration 0019 makes it deny-by-default: `is_household_member()` now means any r
 
 **Reason:** The target households delegate to outside professionals (CLAUDE.md: owner, spouse/adult, assistant/house manager, adviser). Giving one a normal membership would expose groceries, meal plans, every task and Genie. Narrow, time-boxed, owner-granted access lets the owner hand a CPA "send 1099s" without opening the household, and the end date fits engagements like tax season.
 
+
+## ADR-030 — Vendors & staff in Home Genie
+
+**Decision:** Migration 0020 adds `household_vendors`, the household's own contact list for the people who look after its homes and vehicles: `kind` vendor (plumber, HVAC, landscaper, pool service…) or staff (housekeeper, nanny, house manager), name, trade or role, company, phone, email and short notes. Owner decisions 2026-12-01:
+- owners, adults and the assistant add and edit; only owners and adults remove (a guard trigger), and removing only sets `active = false`, so nothing is deleted from the browser;
+- advisers read the list only with "Can view homes and vehicles" (ADR-029) while their access lasts, and never change it;
+- an upkeep item can name who does it (`home_maintenance_items.vendor_id`, same household only by a composite foreign key); removing a vendor unlinks their upkeep;
+- notes refuse anything that looks like an alarm, gate or door code, PIN or password followed by digits (CLAUDE.md never-store list), on the page and as a database check;
+- Genie sees each vendor's name and trade, and who does each upkeep item, so its drafts can be addressed to "Joe's HVAC"; it never sees phone numbers, emails or notes, and never assigns tasks to vendors.
+
+The Home page shows a "Vendors & staff" panel with Call, Text and Email buttons (tel:, sms:, mailto:; an extension is dropped from the dialled number) and a "Who does it?" picker on each upkeep row. No new page or nav item.
+
+**Reason:** Segment B runs several properties through vendors and staff; every upkeep task ends with finding the number. Keeping the list in Home, enforced by RLS, serves the assistant who books the work and the property manager adviser, without becoming a CRM.
+
+## ADR-031 — Household activity log
+
+**Decision:** Migration 0021 adds `household_activity`, a log of who changed what: tasks (added, completed, reopened, assigned, edited, removed), people (joined, role or adviser access changed, removed, left), invitations (sent, resent, revoked), homes and vehicles, upkeep (added, marked done or renewed, who does it, schedule changed, stopped) and vendors (0020). Owner decisions 2026-12-01:
+- **Readers:** the owner and adults (`is_household_adult`). Assistants and advisers see nothing.
+- **Tamper-proof:** entries are written only by `security definer` triggers through `gs_log_activity`, which no browser role may call; there is no insert, update or delete grant, so no person, page, Genie proposal or owner can add, change or remove one.
+- **Not logged:** grocery and meal plans (too frequent to be useful), Benefits (owner-private, ADR-027), notifications, and reads. Changes that follow automatically from a logged one (a task closed because upkeep was marked done, upkeep stopped with its home, a vendor's upkeep unlinked) are skipped (`pg_trigger_depth() > 1`); setting up a home with several upkeep items is one entry (statement-level trigger). A resend replaces its own "revoked" entry with "sent a new invitation".
+- **Who:** the signed-in person; for an invitation accepted through the invite function, the person who joined; for scheduled jobs with no one signed in, "GenieSphere" (no actor). The name is a snapshot of the display name at the time.
+- **Privacy:** summaries name people by display name (else email) and things by title; they never contain vendor phone numbers, emails or notes.
+- **Retention:** one year; a daily pg_cron job (`gs-activity-retention`, 09:17 UTC) deletes older entries.
+
+Settings shows an "Activity" panel (owner and adults) grouped by day, filterable by person or GenieSphere, 30 at a time. Service: `core/activity/activity.js` (Core: permissions and audit are shared by every module).
+
+**Reason:** Advisers (ADR-029) and assistants (ADR-026) now act in the household. The research (`docs/RESEARCH-VALIDATION-GENIESPHERE-PRIVATE-001-RESULT.md`) lists an audit log as a Core capability premium households expect before handing out access; being able to answer "who changed this" makes delegation safe. Logging reads is out of scope at this tier.

@@ -4,7 +4,7 @@
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(KEY));
-      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets'].concat(BENEFIT_TABLES).forEach(function (t) { s[t] = s[t] || []; }); seedCatalog(s); return s; }
+      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets', 'household_vendors', 'household_activity'].concat(BENEFIT_TABLES).forEach(function (t) { s[t] = s[t] || []; }); seedCatalog(s); return s; }
     } catch (e) {}
     return {
       session: null,
@@ -18,7 +18,7 @@
         { id: 't2', household_id: 'h1', title: 'Old done task', status: 'done', completed_at: '2026-10-01T00:00:00Z', due_at: null }
       ],
       shopping_lists: [], shopping_items: [],
-      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], seq: 0,
+      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], household_vendors: [], household_activity: [], seq: 0,
       benefits_card_catalog: [], benefits_catalog_versions: [], benefits_user_cards: [], benefits_card_benefits: [], benefits_enrollments: [], benefits_periods: [], benefits_usage: []
     };
   }
@@ -110,6 +110,34 @@
     db.household_notifications.push({ id: 'note-' + (++db.seq), household_id: task.household_id, user_id: task.assigned_to, source_module: task.source_module || 'tasks',
       kind: 'task_assigned', title: title, body: body, link: '/core/tasks/index.html', ref: ref, read_at: null, created_at: new Date().toISOString() });
   }
+  // Mirrors 0021's activity triggers for the changes the pages make (simplified wording).
+  function logActivity(db, uid, householdId, area, action, summary, ref) {
+    var m = db.household_members.find(function (x) { return x.household_id === householdId && x.user_id === uid; });
+    db.household_activity.push({ id: ++db.seq, household_id: householdId, actor_id: uid || null,
+      actor_name: uid ? ((m && (m.display_name || m.email)) || 'Someone') : null, area: area, action: action, summary: summary,
+      ref: ref || null, created_at: new Date().toISOString() });
+  }
+  function activityFor(db, table, row, before, uid) {
+    var q = function (t) { return '“' + t + '”'; };
+    if (table === 'household_tasks') {
+      if (!before) logActivity(db, uid, row.household_id, 'tasks', 'added', 'added task ' + q(row.title), row.id);
+      else if (!before.completed_at !== !row.completed_at) logActivity(db, uid, row.household_id, 'tasks', row.completed_at ? 'completed' : 'reopened', (row.completed_at ? 'completed ' : 'reopened ') + q(row.title), row.id);
+      else if (before.assigned_to !== row.assigned_to) {
+        var who = db.household_members.find(function (m) { return m.household_id === row.household_id && m.user_id === row.assigned_to; });
+        logActivity(db, uid, row.household_id, 'tasks', 'assigned', row.assigned_to ? 'assigned ' + q(row.title) + ' to ' + ((who && (who.display_name || who.email)) || 'someone') : 'unassigned ' + q(row.title), row.id);
+      }
+    }
+    if (table === 'household_vendors') {
+      var what = (row.kind === 'staff' ? 'staff ' : 'vendor ') + q(row.name) + (row.trade ? ' (' + row.trade + ')' : '');
+      if (!before) logActivity(db, uid, row.household_id, 'vendors', 'added', 'added ' + what, row.id);
+      else if (before.active && !row.active) logActivity(db, uid, row.household_id, 'vendors', 'removed', 'removed ' + what, row.id);
+      else logActivity(db, uid, row.household_id, 'vendors', 'edited', 'edited ' + what, row.id);
+    }
+    if (table === 'home_maintenance_items' && before && before.vendor_id !== row.vendor_id) {
+      var v = db.household_vendors.find(function (x) { return x.id === row.vendor_id; });
+      logActivity(db, uid, row.household_id, 'home', 'upkeep_vendor', v ? 'set ' + v.name + ' to do ' + q(row.title) : 'cleared who does ' + q(row.title), row.id);
+    }
+  }
   window.__fakeDb = { load: load, save: save };
 
   function Query(table, db) {
@@ -118,6 +146,7 @@
   }
   Query.prototype.select = function (cols, opts) { if (this.op === 'select') { this.cols = cols || '*'; this.head = !!(opts && opts.head); } else this.ret = true; return this; };
   Query.prototype.eq = function (c, v) { this.filters.push(function (r) { return r[c] === v; }); return this; };
+  Query.prototype.lt = function (c, v) { this.filters.push(function (r) { return r[c] < v; }); return this; };
   Query.prototype.gte = function (c, v) { this.filters.push(function (r) { return r[c] >= v; }); return this; };
   Query.prototype.is = function (c, v) { this.filters.push(function (r) { return (r[c] === undefined ? null : r[c]) === v; }); return this; };
   Query.prototype.not = function (c, op, v) { var vals = v.replace(/[()]/g, '').split(','); this.filters.push(function (r) { return vals.indexOf(r[c]) === -1; }); return this; };
@@ -142,13 +171,16 @@
     var adv = advising.map(function (m) { return m.household_id; });
     var advHomes = advising.filter(function (m) { return m.can_view_homes; }).map(function (m) { return m.household_id; });
     var owned = db.household_members.filter(function (m) { return m.user_id === uid && m.role === 'owner'; }).map(function (m) { return m.household_id; });
+    var adults = db.household_members.filter(function (m) { return m.user_id === uid && (m.role === 'owner' || m.role === 'adult'); }).map(function (m) { return m.household_id; });
     function visible(r) {
       if (self.t === 'household_invites') return owned.indexOf(r.household_id) !== -1;
       if (self.t === 'household_notifications' || self.t === 'notification_prefs') return r.user_id === uid && (mine.indexOf(r.household_id) !== -1 || adv.indexOf(r.household_id) !== -1);
       if (self.t === 'households') return mine.indexOf(r.id) !== -1 || adv.indexOf(r.id) !== -1 || r.owner_id === uid;
       if (self.t === 'household_members') return mine.indexOf(r.household_id) !== -1 || r.user_id === uid || (adv.indexOf(r.household_id) !== -1 && r.role === 'owner');
       if (self.t === 'household_tasks' && adv.indexOf(r.household_id) !== -1) return r.assigned_to === uid;
-      if ((self.t === 'household_assets' || self.t === 'home_maintenance_items') && advHomes.indexOf(r.household_id) !== -1) return true;
+      if ((self.t === 'household_assets' || self.t === 'home_maintenance_items' || self.t === 'household_vendors') && advHomes.indexOf(r.household_id) !== -1) return true;
+      // Activity (0021): owners and adults only.
+      if (self.t === 'household_activity') return adults.indexOf(r.household_id) !== -1;
       // Benefits: catalog readable by everyone signed in; the rest owner-only (ADR-027).
       if (self.t === 'benefits_card_catalog' || self.t === 'benefits_catalog_versions') return true;
       if (self.t.indexOf('benefits_') === 0) return r.owner_user_id === uid;
@@ -159,7 +191,9 @@
       var list = Array.isArray(this.payload) ? this.payload : [this.payload], out = [];
       for (var i = 0; i < list.length; i++) {
         var row = Object.assign({}, list[i]);
-        if (this.t === 'benefits_card_catalog' || this.t === 'benefits_catalog_versions') return { data: null, error: { message: 'permission denied for table ' + this.t, code: '42501' } };
+        if (this.t === 'benefits_card_catalog' || this.t === 'benefits_catalog_versions' || this.t === 'household_activity') return { data: null, error: { message: 'permission denied for table ' + this.t, code: '42501' } };
+        if (this.t === 'household_vendors' && /(code|pin|passcode|password|combo|combination)[^0-9a-z]{0,4}[0-9]{3,}/i.test(row.notes || ''))
+          return { data: null, error: { message: 'new row for relation "household_vendors" violates check constraint "household_vendors_notes_no_codes"', code: '23514' } };
         if (this.t.indexOf('benefits_') === 0) {
           if (row.owner_user_id && row.owner_user_id !== uid) return { data: null, error: { message: 'new row violates row-level security policy', code: '42501' } };
           row.owner_user_id = uid;
@@ -178,13 +212,14 @@
         if (this.op === 'upsert') { var keys = this.conflict; var ex = rows.find(function (r) { return keys.every(function (k) { return r[k] === row[k]; }); }); if (ex) { if (!this.ignoreDup) Object.assign(ex, row); out.push(ex); continue; } }
         if (!row.id && this.t !== 'user_household_context') row.id = this.t + '-' + (++db.seq);
         if (this.t === 'shopping_items') { if (row.checked === undefined) row.checked = false; }
-        if ((this.t === 'home_maintenance_items' || this.t === 'household_assets' || this.t === 'benefits_card_benefits') && row.active === undefined) row.active = true;
+        if ((this.t === 'home_maintenance_items' || this.t === 'household_assets' || this.t === 'benefits_card_benefits' || this.t === 'household_vendors') && row.active === undefined) row.active = true;
         if (this.t === 'benefits_enrollments') { if (!row.state) row.state = 'unknown'; if (row.reminders_off === undefined) row.reminders_off = false; }
         if (this.t === 'benefits_periods' && !row.eligibility) row.eligibility = 'unknown';
         if (this.t === 'benefits_user_cards') { if (!row.usage) row.usage = 'personal'; if (row.archived_at === undefined) row.archived_at = null; }
         row.created_at = new Date(Date.now() + db.seq).toISOString();
         rows.push(row); out.push(row);
         if (this.t === 'household_tasks') notifyAssigned(db, row, null, uid);
+        activityFor(db, this.t, row, null, uid);
       }
       if (this.t === 'home_maintenance_items') homeSync(db);
       save(db);
@@ -192,6 +227,12 @@
     }
     if (this.op === 'update') {
       var changed = rows.filter(match);
+      if (this.t === 'household_activity') return { data: null, error: { message: 'permission denied for table household_activity', code: '42501' } };
+      // 0020 guard: only owners and adults remove a vendor.
+      if (this.t === 'household_vendors' && 'active' in this.payload && changed.some(function (r) { return adults.indexOf(r.household_id) === -1; }))
+        return { data: null, error: { message: 'Only an adult in the household can remove a vendor.', code: '42501' } };
+      if (this.t === 'household_vendors' && /(code|pin|passcode|password|combo|combination)[^0-9a-z]{0,4}[0-9]{3,}/i.test(this.payload.notes || ''))
+        return { data: null, error: { message: 'new row for relation "household_vendors" violates check constraint "household_vendors_notes_no_codes"', code: '23514' } };
       if (this.t === 'benefits_usage') {
         for (var c = 0; c < changed.length; c++) {
           var u = changed[c];
@@ -201,9 +242,13 @@
         }
       }
       changed.forEach(function (r) {
-        var before = r.assigned_to;
+        var before = r.assigned_to, snapshot = Object.assign({}, r);
         Object.assign(r, self.payload);
         if (self.t === 'household_tasks') { homeTaskDone(db, r); notifyAssigned(db, r, before, uid); }
+        activityFor(db, self.t, r, snapshot, uid);
+        // 0020: removing a vendor unlinks its upkeep.
+        if (self.t === 'household_vendors' && snapshot.active && r.active === false)
+          db.home_maintenance_items.forEach(function (i) { if (i.vendor_id === r.id) i.vendor_id = null; });
       });
       if (this.t === 'home_maintenance_items' || this.t === 'household_tasks' || this.t === 'household_assets') homeSync(db);
       save(db); return { data: this.ret ? changed.map(function (r) { return Object.assign({}, r); }) : null, error: null };
