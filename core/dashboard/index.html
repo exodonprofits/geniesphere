@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Dashboard · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201f" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261201g" />
 </head>
 <body data-gs-shell="dashboard">
   <main class="gs-shell">
@@ -39,6 +39,21 @@
         <button id="setup-hide" class="gs-link-btn" type="button">Hide for now</button>
         <span>It disappears once everything is set up.</span>
       </div>
+    </section>
+
+    <!-- Approvals inbox (ADR-039): owners and adults; the Genies suggest, people decide -->
+    <section id="inbox" class="gs-panel gs-inbox" aria-labelledby="inbox-heading" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="sparkle"></span>
+          <div>
+            <h2 id="inbox-heading" class="gs-panel-title">Waiting for your OK</h2>
+            <p class="gs-panel-sub">Your Genies looked over the household. Nothing changes until you approve.</p>
+          </div>
+        </div>
+        <span id="inbox-count" class="gs-pill gs-pill-lg accent"></span>
+      </div>
+      <ul id="inbox-list" class="gs-list gs-panel-body gs-inbox-list"></ul>
     </section>
 
     <section class="gs-brief" aria-labelledby="brief-heading">
@@ -115,11 +130,14 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201f"></script>
-  <script src="/shared/js/gs-client.js?v=20261201f"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201f"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201f"></script>
-  <script src="/core/household/household.js?v=20261201f"></script>
+  <script src="/shared/js/app-config.js?v=20261201g"></script>
+  <script src="/shared/js/gs-client.js?v=20261201g"></script>
+  <script src="/shared/js/gs-auth.js?v=20261201g"></script>
+  <script src="/shared/components/gs-shell.js?v=20261201g"></script>
+  <script src="/core/household/household.js?v=20261201g"></script>
+  <script src="/core/tasks/tasks.js?v=20261201g"></script>
+  <script src="/core/ai/ai-gateway.js?v=20261201g"></script>
+  <script src="/core/agents/agents.js?v=20261201g"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -547,6 +565,109 @@
         show('Setup hidden. Everything is still under each Genie and in Settings.');
       }
 
+      // Approvals inbox (ADR-039).
+      var inboxBusy = false;
+      async function loadInbox(ctx, rerun) {
+        var box = document.getElementById('inbox');
+        if (!(ctx.role === 'owner' || ctx.role === 'adult')) { box.hidden = true; return; }
+        if (rerun) { try { await GS.agents.run(ctx.householdId); } catch (e) { /* the morning run still happens */ } }
+        var rows = await GS.agents.pending(ctx.householdId);
+        var list = document.getElementById('inbox-list');
+        list.textContent = '';
+        rows.forEach(function (s) { list.appendChild(suggestionRow(ctx, s)); });
+        updateInboxCount();
+        box.hidden = !rows.length;
+      }
+      function updateInboxCount() {
+        var open = document.querySelectorAll('#inbox-list > li:not(.is-decided)').length;
+        document.getElementById('inbox-count').textContent = open ? open + (open === 1 ? ' suggestion' : ' suggestions') : 'All done';
+      }
+      function suggestionRow(ctx, s) {
+        var who = GS.agents.AGENTS[s.agent] || { name: 'Genie', icon: 'sparkle' };
+        var li = el('li', 'gs-inbox-item');
+        var mark = el('span', 'gs-inbox-mark');
+        mark.appendChild(GS.shell.icon(who.icon));
+        li.appendChild(mark);
+        var text = el('div', 'gs-grow');
+        text.appendChild(el('p', 'gs-inbox-agent', who.name));
+        text.appendChild(el('p', 'gs-item-title', s.title));
+        if (s.detail) text.appendChild(el('p', 'gs-item-detail', s.detail));
+        var draftBox = el('div', 'gs-inbox-draft');
+        draftBox.hidden = true;
+        text.appendChild(draftBox);
+        var actions = el('div', 'gs-row gs-inbox-actions');
+        var note = el('p', 'gs-inbox-note');
+        note.setAttribute('role', 'status');
+        text.appendChild(actions);
+        text.appendChild(note);
+        li.appendChild(text);
+
+        function done(message) {
+          li.classList.add('is-decided');
+          actions.textContent = '';
+          draftBox.hidden = true;
+          note.textContent = message;
+          updateInboxCount();
+        }
+        function fail(err) { note.textContent = GS.friendlyError(err); setBusy(false); }
+        function setBusy(on) { Array.prototype.forEach.call(actions.querySelectorAll('button'), function (b) { b.disabled = on; }); }
+        function button(label, primary) {
+          var b = el('button', 'gs-btn gs-btn-sm' + (primary ? ' gs-btn-primary' : ''), label);
+          b.type = 'button';
+          actions.appendChild(b);
+          return b;
+        }
+
+        var main = button(s.kind === 'upkeep.book_vendor' ? 'Write the message' : 'Approve', true);
+        var no = button('Dismiss', false);
+        main.addEventListener('click', async function () {
+          setBusy(true); note.textContent = s.kind === 'upkeep.book_vendor' ? 'Writing…' : 'Saving…';
+          try {
+            if (s.kind !== 'upkeep.book_vendor') {
+              var res = await GS.agents.approve(ctx.householdId, s);
+              done('✓ ' + res.text);
+              window.dispatchEvent(new CustomEvent('gs:data-changed', { detail: { kind: 'tasks' } }));
+              return;
+            }
+            var d = await GS.agents.draft(ctx.householdId, s);
+            showDraft(d);
+          } catch (err) { fail(err); }
+        });
+        no.addEventListener('click', async function () {
+          setBusy(true);
+          try { await GS.agents.dismiss(s); done('Dismissed. It won’t be suggested again.'); } catch (err) { fail(err); }
+        });
+
+        function showDraft(d) {
+          note.textContent = '';
+          draftBox.textContent = '';
+          var label = el('label', 'gs-label', (d.channel === 'text' ? 'Text to ' : 'Email to ') + d.vendor + ' (edit if you like)');
+          var area = el('textarea', 'gs-input gs-inbox-text');
+          area.value = d.body;
+          area.rows = 5;
+          label.appendChild(area);
+          draftBox.appendChild(label);
+          draftBox.hidden = false;
+          actions.textContent = '';
+          var open = el('a', 'gs-btn gs-btn-sm gs-btn-primary', d.channel === 'text' ? 'Open in Messages' : 'Open in Mail');
+          open.href = d.hrefFor(area.value);
+          area.addEventListener('input', function () { open.href = d.hrefFor(area.value); });
+          var copy = button('Copy', false);
+          actions.insertBefore(open, copy);
+          var later = button('Not now', false);
+          async function sentIt(message) {
+            try { await GS.agents.sent(s); done(message); } catch (err) { fail(err); }
+          }
+          open.addEventListener('click', function () { sentIt('✓ Sent from your phone. Mark the upkeep done on Home after the visit.'); });
+          copy.addEventListener('click', async function () {
+            try { await navigator.clipboard.writeText(area.value); } catch (e) { area.select(); }
+            sentIt('✓ Copied. Paste it wherever you message ' + d.vendor + '.');
+          });
+          later.addEventListener('click', function () { draftBox.hidden = true; actions.textContent = ''; actions.appendChild(main); actions.appendChild(no); setBusy(false); });
+        }
+        return li;
+      }
+
       async function refresh(ctx) {
         var loaded = await Promise.all([loadTasks(ctx.householdId), loadToBuy(ctx.householdId), countMembers(ctx.householdId), loadMealPlan(ctx.householdId), loadHome(ctx.householdId)]);
         renderBriefing(loaded[0], loaded[1], loaded[3]);
@@ -575,6 +696,7 @@
           await refresh(ctx);
           var me = session.user.id;
           loadSetup(ctx, me).catch(function () { /* the checklist is optional */ });
+          loadInbox(ctx, true).catch(function () { document.getElementById('inbox').hidden = true; });
           document.getElementById('setup-hide').addEventListener('click', function () {
             hideSetup(ctx, me).catch(function (err) { show(err.message, true); });
           });

@@ -307,7 +307,19 @@ async function briefingFor(admin: Admin, m: Member, members: Member[], today: st
       benefits = await benefitsDue(admin, mine, versions || [], today);
     }
   }
-  return BF.build({ member: m, members, tasks: tasks.data || [], today, dinner, grocery, benefits, money: BR.formatMoney });
+  // Approvals inbox (ADR-039): owners and adults. "New" = left by a run since
+  // yesterday's briefing (the morning run is at 10:40 UTC).
+  const suggestions = { total: 0, fresh: 0 };
+  if (m.role === "owner" || m.role === "adult") {
+    const since = new Date(Date.now() - 20 * 3600e3).toISOString();
+    const [all, fresh] = await Promise.all([
+      admin.from("household_suggestions").select("id", { count: "exact", head: true }).eq("household_id", m.household_id).eq("status", "pending"),
+      admin.from("household_suggestions").select("id", { count: "exact", head: true }).eq("household_id", m.household_id).eq("status", "pending").gte("created_at", since),
+    ]);
+    suggestions.total = all.count || 0;
+    suggestions.fresh = fresh.count || 0;
+  }
+  return BF.build({ member: m, members, tasks: tasks.data || [], today, dinner, grocery, benefits, suggestions, money: BR.formatMoney });
 }
 
 function dayLabel(day: string): string {

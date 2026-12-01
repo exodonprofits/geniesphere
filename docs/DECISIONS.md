@@ -322,3 +322,60 @@ Also from the pass: the dashboard's quick-status `<aside>` became a labelled gro
 **Not done (HSTS, ADR-024):** `max-age` stays at 1 day. The certificate was issued on or about 2026-11-30. AutoSSL renews a 90-day Let's Encrypt certificate about 30 days before it expires, so the first renewal is due around late January 2027. Raise the value to `31536000` only after that renewal has happened.
 
 **Reason:** Forgot password is the one public form that triggers email, so it is the abuse path that matters. The Supabase switch would break three other live apps.
+
+## ADR-038 — Product definition: a private team of AI assistants (chief of staff, departments, missions)
+
+**Decision:** GenieSphere is *a private team of AI assistants that keeps your homes, family and businesses running. It notices what's due, does the legwork, and only asks you to approve.* Every feature is checked against this sentence.
+
+- **Genie is the chief of staff.** It is the one assistant the person talks to. It knows the household, its members and roles, and everything the departments know.
+- **Departments, each with one agent and a narrow job.** An agent sees only its department's data and may propose only that department's actions.
+
+  | Department | Job | Builds on | Status |
+  |---|---|---|---|
+  | Household | upkeep, routines, chores, groceries, meals | Home, Tasks, Routines, Grocery, Nutrition, Vendors | active |
+  | Finance | card credits, renewals, annual fees, bills *due* (reminders only) | Benefits | active (Phase 1) |
+  | Business | licenses, insurance, filings, vendor contracts per business | new module | needs owner approval |
+  | Investment | dates and documents only (refi windows, policy renewals, adviser to-dos); never advice | folds into Finance/Business | not a department of its own |
+  | Leisure | trips and family events | Voyage Genie (separate product) | parked |
+
+  These are the five categories of the legacy GenieSphere (`dashboard/*.html`). Only the idea is kept. Legacy "agents" were a catalogue of single-purpose pages; those pages are reference, not scope. The legacy `medications` data and advice-style investment tools are not carried over.
+- **Missions are multi-step errands an agent runs over days.** A mission notices, prepares, reaches out, tracks, compares and closes out. For example, car insurance renewal: a quote packet built from known vehicles and drivers, a request to two or three independent agents, follow-ups, a side-by-side comparison, and the new renewal date filed. Every step that touches the outside world waits for a person's Approve.
+- **Approval first.** Agents propose; people approve. Agents never pay, buy, book, sign, give investment, legal, tax or medical advice, or contact anyone without an approved step. Any autonomy ("do small things on its own") is opt-in per agent, limited to reversible in-app actions, and logged in the activity log.
+- **For individuals, families and owners alike.** A single person is a household of one. Delegation (adult, assistant/house manager, adviser) uses the existing roles.
+- **Not "everything in life".** Breadth is general chatbots' game. GenieSphere wins on depth: it keeps structured household state, notices dates, and follows through. Do not rebuild the legacy catalogue of 730 single-purpose pages.
+
+**Order:**
+1. Phase 1: Approvals inbox, plus a morning run by the Household agents (upkeep and chores).
+2. Phase 2: specialist agents behind Genie chat, with per-agent autonomy settings.
+3. Phase 3: Finance agent, then Business (after approval as a module).
+4. Missions start with car insurance renewal once outbound contact is approved.
+
+**Reason:** The research (`docs/RESEARCH-VALIDATION-GENIESPHERE-PRIVATE-001-RESULT.md`) found that general AI assistants already answer questions well. They fail at persistent, structured household state and at follow-through. Segment B, busy owners of several businesses and properties, delegates rather than does. Approval-first keeps privacy and control, which are part of the product.
+
+## ADR-039 — Agents, Phase 1: the Approvals inbox (Upkeep and Chores Genies)
+
+**Decision:** Migration 0025 adds `household_suggestions` and two rule-based Household agents. Owner decisions 2026-12-01:
+
+- **Rules find, AI writes.**
+  - The checks are fixed SQL in `gs_agents_run`. They are free, predictable and tested (`tests/db/agents.sql`).
+  - AI only words a vendor message, and only when someone taps "Write the message". That goes through gateway task `agent.draft`. The model gets names, the job and the date, never phone numbers, emails or notes. If AI is unavailable, the browser uses a plain template.
+- **Owners and adults** see and decide suggestions (RLS read, plus `gs_suggestion_decide`). Assistants and advisers don't see the inbox; they get the tasks once approved.
+- **Suggest only.** The agents never change anything. Approving runs the action in the browser with the person's own permissions (`GS.tasks.assign` / `saveRoutine`), then records the decision. The applied action logs itself in the activity log.
+- **When they run:**
+  - Daily at 10:40 UTC: after `routine-sync`, and before the first morning briefing.
+  - Again whenever an owner or adult opens the dashboard.
+  - The morning briefing says how many suggestions wait. New suggestions make a briefing worth sending; old ones alone don't.
+
+**The checks:**
+
+- **Upkeep:** an upkeep job (not a renewal) whose vendor has a phone or email is due within 14 days, or up to 30 days overdue. Suggests "Book <vendor>: <job>".
+- **Chores:**
+  - A task more than a day overdue that nobody has: give it to the person (not an adviser) with the fewest open tasks. At most 3 per run.
+  - One person with 6+ tasks this week while another has at least 4 fewer: move the latest-due task, never a routine's or Home's. At most 1 per run.
+  - The same manual task done 3+ times in 90 days at a steady rhythm (daily, weekly, every 2 weeks, monthly) with no routine of that name: make it a routine.
+- **Limits and lifecycle:**
+  - At most 8 pending suggestions per household.
+  - Dedupe keys stop a dismissed suggestion from coming back.
+  - A pending suggestion closes itself as `resolved` when someone handled it another way, or `expired` when it is out of date or 14 days old.
+
+**Reason:** This is ADR-038's first step. It brings the "notices what's due, does the legwork, only asks you to approve" promise to data the household already keeps. It needs no new outbound contact, and the person still sends the vendor message from their own phone.

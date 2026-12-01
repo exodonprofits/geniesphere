@@ -4,7 +4,7 @@
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(KEY));
-      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets', 'household_vendors', 'household_activity', 'household_stores', 'household_member_prefs', 'item_store_memory', 'household_routines'].concat(BENEFIT_TABLES).forEach(function (t) { s[t] = s[t] || []; }); seedCatalog(s); return s; }
+      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets', 'household_vendors', 'household_activity', 'household_stores', 'household_member_prefs', 'item_store_memory', 'household_routines', 'household_suggestions'].concat(BENEFIT_TABLES).forEach(function (t) { s[t] = s[t] || []; }); seedCatalog(s); return s; }
     } catch (e) {}
     return {
       session: null,
@@ -18,7 +18,7 @@
         { id: 't2', household_id: 'h1', title: 'Old done task', status: 'done', completed_at: '2026-10-01T00:00:00Z', due_at: null }
       ],
       shopping_lists: [], shopping_items: [],
-      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], household_vendors: [], household_activity: [], household_stores: [], household_member_prefs: [], item_store_memory: [], household_routines: [], seq: 0,
+      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], household_vendors: [], household_activity: [], household_stores: [], household_member_prefs: [], item_store_memory: [], household_routines: [], household_suggestions: [], seq: 0,
       benefits_card_catalog: [], benefits_catalog_versions: [], benefits_user_cards: [], benefits_card_benefits: [], benefits_enrollments: [], benefits_periods: [], benefits_usage: []
     };
   }
@@ -238,6 +238,8 @@
       if ((self.t === 'household_assets' || self.t === 'home_maintenance_items' || self.t === 'household_vendors') && advHomes.indexOf(r.household_id) !== -1) return true;
       // Activity (0021): owners and adults only.
       if (self.t === 'household_activity') return adults.indexOf(r.household_id) !== -1;
+      // Suggestions (0025): owners and adults only.
+      if (self.t === 'household_suggestions') return adults.indexOf(r.household_id) !== -1;
       // Benefits: catalog readable by everyone signed in; the rest owner-only (ADR-027).
       if (self.t === 'benefits_card_catalog' || self.t === 'benefits_catalog_versions') return true;
       if (self.t.indexOf('benefits_') === 0) return r.owner_user_id === uid;
@@ -442,6 +444,21 @@
           }
         },
         from: function (t) { return new Query(t, load()); },
+        // 0025: the agents run in the database; the test seeds suggestions, so a run adds none.
+        rpc: async function (name, args) {
+          var db = load(), uid = db.session && db.session.user.id;
+          function adult(h) { return db.household_members.some(function (m) { return m.household_id === h && m.user_id === uid && (m.role === 'owner' || m.role === 'adult'); }); }
+          var denied = { data: null, error: { message: 'Only an adult in the household can see suggestions.', code: '42501' } };
+          if (name === 'gs_agents_run_mine') { if (!adult(args.p_household)) return denied; db.agentRuns = (db.agentRuns || 0) + 1; save(db); return { data: 0, error: null }; }
+          if (name === 'gs_suggestion_decide') {
+            var sg = db.household_suggestions.find(function (x) { return x.id === args.p_id; });
+            if (!sg || !adult(sg.household_id)) return denied;
+            if (sg.status !== 'pending') return { data: false, error: null };
+            sg.status = args.p_decision; sg.decided_by = uid; sg.decided_at = new Date().toISOString(); save(db);
+            return { data: true, error: null };
+          }
+          return { data: null, error: { message: 'Unknown function ' + name } };
+        },
         functions: {
           invoke: async function (name, opts) {
             var db = load(), body = (opts && opts.body) || {};
