@@ -19,6 +19,7 @@ import base64
 import ftplib
 import gzip
 import hashlib
+import urllib.parse
 import io
 import json
 import os
@@ -111,7 +112,10 @@ def put(ftp, name, handle):
 
 
 def fetch(names, out_dir):
-    """Read-only: download server files. Only files already served from the web root."""
+    """Read-only: download server files. Only files already served from the web root.
+    Paths are space-separated, so a space inside a name is written %20. When a file
+    is not found, the names in its folder are listed (read-only) to find the right one."""
+    names = [urllib.parse.unquote(n) for n in names]
     for name in names:
         if name.startswith("/") or ".." in name.split("/") or not name.strip():
             sys.exit(f"Refusing unsafe path: {name!r}")
@@ -123,6 +127,11 @@ def fetch(names, out_dir):
                 ftp.retrbinary("RETR " + name, buffer.write)
             except ftplib.error_perm as exc:
                 print(f"== {name}: not fetched ({exc})")
+                folder = name.rsplit("/", 1)[0] if "/" in name else "."
+                try:
+                    print(f"== {folder}/ holds: " + " | ".join(sorted(ftp.nlst(folder))))
+                except ftplib.all_errors as list_exc:
+                    print(f"== {folder}/: could not list ({list_exc})")
                 continue
             data = buffer.getvalue()
             target = out_dir / name
