@@ -57,6 +57,20 @@ test('benefit reminders alone make it worth sending, worded plainly', () => {
   assert.strictEqual(b.subject, 'Today: 2 benefit reminders');
 });
 
+test('suggestions: new ones make it worth sending; old ones alone don\u2019t; only owners and adults', () => {
+  const fresh = B.build({ member: { user_id: ME, role: 'owner' }, members, tasks: [], today, suggestions: { total: 3, fresh: 1 } });
+  assert.strictEqual(fresh.quiet, false);
+  assert.strictEqual(fresh.suggestions, 3);
+  assert.strictEqual(fresh.subject, 'Today: 3 suggestions to approve');
+  const old = B.build({ member: { user_id: ME, role: 'adult' }, members, tasks: [], today, suggestions: { total: 2, fresh: 0 } });
+  assert.strictEqual(old.quiet, true, 'nothing new since yesterday: no email just for them');
+  const mixed = B.build({ member: { user_id: ME, role: 'owner' }, members, tasks, today, suggestions: { total: 1, fresh: 1 } });
+  assert.strictEqual(mixed.subject, 'Today: 2 overdue, 1 due today, 1 suggestion to approve');
+  const assistant = B.build({ member: { user_id: ME, role: 'assistant' }, members, tasks: [], today, suggestions: { total: 3, fresh: 3 } });
+  assert.strictEqual(assistant.suggestions, 0);
+  assert.strictEqual(assistant.quiet, true);
+});
+
 test('long lists are capped with a count of the rest', () => {
   const many = Array.from({ length: 11 }, (_, i) => ({ title: 'T' + i, due_at: '2026-11-20T12:00:00Z', assigned_to: null }));
   const b = B.build({ member: { user_id: ME, role: 'owner' }, members, tasks: many, today });

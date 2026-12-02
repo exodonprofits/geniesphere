@@ -12,10 +12,12 @@
  *     grocery: 5,                                 unchecked items; not shown to advisers
  *     benefits:[{ type: 'expiring'|'renewal', title, card, due, daysLeft, remaining }],
  *     money:   function (cents) -> '$12.00'
- *   }) -> { overdue: [row], today: [row], benefits: [text], dinner, grocery, quiet, subject, more }
+ *     suggestions: { total, fresh }               Approvals inbox (ADR-039), owners and adults only:
+ *                                                 pending, and how many are new since yesterday
+ *   }) -> { overdue: [row], today: [row], benefits: [text], dinner, grocery, suggestions, quiet, subject, more }
  *
  * row: { title, due, who, source }. quiet = nothing overdue, due today or
- * ending soon: no email (owner decision 2026-12-01). Tasks are the member's
+ * ending soon, and no new suggestion: no email (owner decision 2026-12-01). Tasks are the member's
  * own or unassigned; an adviser's only their own (ADR-029). Due days are the
  * date part of due_at, as in the weekly summary.
  *
@@ -70,18 +72,24 @@
         (r.daysLeft === 0 ? 'today' : r.daysLeft === 1 ? 'tomorrow' : 'in ' + r.daysLeft + ' days') + '.';
     });
 
-    var quiet = !overdue.length && !dueToday.length && !benefits.length;
+    var adult = member.role === 'owner' || member.role === 'adult';
+    var sg = adult && o.suggestions ? o.suggestions : { total: 0, fresh: 0 };
+    var waiting = Math.max(0, Number(sg.total) || 0);
+    var fresh = Math.min(waiting, Math.max(0, Number(sg.fresh) || 0));
+
+    var quiet = !overdue.length && !dueToday.length && !benefits.length && !fresh;
     var bits = [];
     if (overdue.length) bits.push(overdue.length + ' overdue');
     if (dueToday.length) bits.push(dueToday.length + ' due today');
     if (benefits.length) bits.push(plural(benefits.length, 'benefit reminder', 'benefit reminders'));
+    if (waiting) bits.push(plural(waiting, 'suggestion', 'suggestions') + ' to approve');
     var subject = quiet ? 'You’re all caught up today' : 'Today: ' + bits.join(', ');
     var more = Math.max(0, overdue.length - MAX_ROWS) + Math.max(0, dueToday.length - MAX_ROWS);
 
     return {
       overdue: overdue.slice(0, MAX_ROWS).map(strip), today: dueToday.slice(0, MAX_ROWS).map(strip),
       benefits: benefits.slice(0, 5), dinner: adviser ? null : (o.dinner || null),
-      grocery: adviser ? 0 : Math.max(0, Number(o.grocery) || 0), quiet: quiet, subject: subject, more: more,
+      grocery: adviser ? 0 : Math.max(0, Number(o.grocery) || 0), suggestions: waiting, quiet: quiet, subject: subject, more: more,
       total: overdue.length + dueToday.length
     };
   }

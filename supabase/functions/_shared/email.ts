@@ -197,7 +197,7 @@ ${button("Open tasks", o.link)}`;
 // Morning briefing (gs-notify, ADR-032): built by _shared/briefing.js.
 export function briefingEmail(o: {
   name?: string | null; householdName: string; dateLabel: string;
-  b: { overdue: DigestTask[]; today: DigestTask[]; benefits: string[]; dinner: string | null; grocery: number; quiet: boolean; subject: string; more: number };
+  b: { overdue: DigestTask[]; today: DigestTask[]; benefits: string[]; dinner: string | null; grocery: number; suggestions?: number; quiet: boolean; subject: string; more: number };
   link: string; prefsLink: string; email: string; siteUrl: string;
 }): Email {
   const b = o.b;
@@ -216,6 +216,8 @@ export function briefingEmail(o: {
   const also: string[] = [];
   if (b.dinner) also.push(`Tonight: ${b.dinner}`);
   if (b.grocery) also.push(`${b.grocery} on the grocery list`);
+  const waiting = b.suggestions || 0;
+  const waitingText = waiting ? `Your Genies have ${waiting} ${waiting === 1 ? "suggestion" : "suggestions"} waiting for your OK on the dashboard.` : "";
   const benefitRows = b.benefits.map((t) => `<tr><td style="padding:11px 0;border-top:1px solid ${BRAND.border};font-size:14px;line-height:21px;color:${BRAND.ink};">${esc(t)}</td></tr>`).join("");
   const body = `
 <p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:${BRAND.accent};">${esc(o.dateLabel)}</p>
@@ -226,6 +228,7 @@ ${b.overdue.length ? section("Overdue · " + b.overdue.length, rows(b.overdue, "
 ${b.today.length ? section("Due today · " + b.today.length, rows(b.today, BRAND.accent), BRAND.accent) : ""}
 ${b.more ? `<p style="margin:10px 0 0;font-size:13px;color:${BRAND.muted};">And ${b.more} more on the Tasks page.</p>` : ""}
 ${benefitRows ? section("Your benefits · only you see this", benefitRows, BRAND.ink) : ""}
+${waiting ? section("Waiting for your OK · " + waiting, `<tr><td style="padding:11px 0;border-top:1px solid ${BRAND.border};font-size:14px;line-height:21px;color:${BRAND.ink};">${esc(waitingText)}</td></tr>`, BRAND.accent) : ""}
 ${also.length ? infoBox(esc(also.join(" · "))) : ""}
 ${button("Open GenieSphere", o.link)}`;
   const footer = `Sent each morning to ${esc(o.email)} because you turned on the morning briefing for ${esc(o.householdName)}. Nothing due, no email. <a href="${esc(o.prefsLink)}" style="color:${BRAND.muted};">Turn it off</a>.<br><br>GenieSphere · geniesphere.com`;
@@ -235,6 +238,7 @@ ${button("Open GenieSphere", o.link)}`;
     ...(b.today.length ? ["DUE TODAY", ...b.today.map(line), ""] : []),
     ...(b.more ? [`And ${b.more} more on the Tasks page.`, ""] : []),
     ...(b.benefits.length ? ["YOUR BENEFITS (only you see this)", ...b.benefits.map((t) => "- " + t), ""] : []),
+    ...(waiting ? ["WAITING FOR YOUR OK", waitingText, ""] : []),
     ...(also.length ? [also.join(" · "), ""] : []),
     `Open GenieSphere: ${o.link}`, "", `Turn off the morning briefing: ${o.prefsLink}`].join("\n");
   return { subject: b.subject, text, html: frame({ preheader: b.quiet ? "Nothing due today." : b.subject.replace(/^Today: /, ""), siteUrl: o.siteUrl, body, footer }) };
