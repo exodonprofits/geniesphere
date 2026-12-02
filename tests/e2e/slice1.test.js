@@ -921,6 +921,68 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find(m => m.user_id === 'u1' && m.household_id === 'h1').role = 'owner'; window.__fakeDb.save(d); });
   step('setup checklist: done steps tick off, the next one is highlighted; Hide is remembered; assistants never see it');
 
+  // Homes & vehicles: edit, remove, duplicate names (0026, ADR-040).
+  await page.goto(BASE + '/modules/home/index.html');
+  await page.waitForSelector('.gs-asset');
+  const truck = await page.evaluate(() => window.__fakeDb.load().household_assets.find(a => a.name === 'F-150' && a.active !== false));
+  assert.ok(truck, 'the F-150 from earlier is there');
+  assert.ok(await page.isVisible('#asset-' + truck.id + ' .gs-asset-edit'), 'each home or vehicle has an Edit button');
+  // Adding the same vehicle again is caught as you type, and refused.
+  await page.click('#kind [data-kind=vehicle]');
+  await page.fill('#as-name', 'f150');
+  await page.waitForSelector('#as-dup:not([hidden])');
+  assert.match(await page.textContent('#as-dup'), /You already have “F-150”/);
+  const before = await page.evaluate(() => window.__fakeDb.load().household_assets.length);
+  await page.click('#as-btn');
+  assert.match(await page.textContent('#status'), /already have “F-150”/);
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_assets.length), before, 'no duplicate saved');
+  await page.fill('#as-name', 'F-150 (Lan’s)');
+  assert.strictEqual(await page.isVisible('#as-dup'), false, 'a distinguishing word clears the warning');
+  await page.fill('#as-name', '');
+  // Edit: same form, kind locked, saves in place.
+  await page.click('#asset-' + truck.id + ' .gs-asset-edit');
+  await page.waitForFunction(() => document.querySelector('#asset-panel-title').textContent === 'Edit F-150');
+  assert.strictEqual(await page.inputValue('#as-name'), 'F-150');
+  assert.strictEqual(await page.inputValue('#as-usage'), 'business');
+  assert.strictEqual(await page.inputValue('#as-owner'), 'Victoria Nails');
+  assert.ok(await page.$eval('#kind [data-kind=place]', b => b.disabled), 'a vehicle can\u2019t turn into a home');
+  await page.fill('#as-name', 'Work truck');
+  await page.fill('#as-desc', '2021 Ford F-150 XLT');
+  await page.click('#as-btn');
+  await page.waitForFunction(() => /Saved Work truck/.test(document.querySelector('#status').textContent));
+  const edited = await page.evaluate((id) => window.__fakeDb.load().household_assets.find(a => a.id === id), truck.id);
+  assert.deepStrictEqual([edited.name, edited.description, edited.usage, edited.owner_label], ['Work truck', '2021 Ford F-150 XLT', 'business', 'Victoria Nails']);
+  assert.strictEqual(await page.textContent('#asset-' + truck.id + ' .gs-panel-title'), 'Work truck');
+  assert.strictEqual(await page.textContent('#asset-panel-title'), 'Add another home or vehicle', 'the form goes back to adding');
+  // A duplicate made before this check is flagged; Edit → Remove clears it.
+  await page.evaluate(() => { const d = window.__fakeDb.load(); const home = d.household_assets.find(a => a.kind === 'place' && a.active !== false);
+    d.household_assets.push({ id: 'dup-home', household_id: home.household_id, kind: 'place', name: home.name.toUpperCase(), description: null, usage: 'personal', owner_label: null, active: true, created_at: '2026-11-11T00:00:00Z' });
+    window.__fakeDb.save(d); });
+  await page.reload();
+  await page.waitForSelector('#dup-note:not([hidden])');
+  assert.match(await page.textContent('#dup-note'), /You have two of “Main house”/i);
+  assert.ok(await page.isVisible('#asset-dup-home .gs-pill.warn'), 'both cards say they share a name');
+  await page.click('#asset-dup-home .gs-asset-edit');
+  await page.waitForSelector('#as-remove:not([hidden])');
+  assert.strictEqual(await page.textContent('#as-remove'), 'Remove home');
+  await page.click('#as-btn');
+  assert.match(await page.textContent('#as-dup'), /already have “Main house”/, 'saving an old duplicate unchanged still asks to rename it');
+  page.once('dialog', d => { assert.match(d.message(), /^Remove MAIN HOUSE\?/); d.accept(); });
+  await page.click('#as-remove');
+  await page.waitForFunction(() => /Removed MAIN HOUSE/.test(document.querySelector('#status').textContent));
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_assets.find(a => a.id === 'dup-home').active), false);
+  assert.strictEqual(await page.isVisible('#dup-note'), false, 'no duplicates left');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click('#asset-' + truck.id + ' .gs-asset-edit');
+  await page.waitForSelector('#as-remove:not([hidden])');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the edit form fits a phone');
+  assert.ok(await page.evaluate((id) => document.getElementById('asset-' + id).nextElementSibling.id === 'asset-panel', truck.id), 'the form opens right under the card');
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(OUT, 'home-edit-phone.png'), fullPage: false });
+  await page.click('#as-cancel');
+  await page.setViewportSize({ width: 1100, height: 800 });
+  step('Homes & vehicles: Edit in place (kind locked), Remove from Edit, duplicates caught as you type and refused, old ones flagged');
+
   // Approvals inbox (0025, ADR-039): the Genies suggest; the owner approves, writes the vendor message, dismisses.
   await page.evaluate(() => {
     const d = window.__fakeDb.load();

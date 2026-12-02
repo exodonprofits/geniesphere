@@ -379,3 +379,20 @@ Also from the pass: the dashboard's quick-status `<aside>` became a labelled gro
   - A pending suggestion closes itself as `resolved` when someone handled it another way, or `expired` when it is out of date or 14 days old.
 
 **Reason:** This is ADR-038's first step. It brings the "notices what's due, does the legwork, only asks you to approve" promise to data the household already keeps. It needs no new outbound contact, and the person still sends the vendor message from their own phone.
+
+## ADR-040 — Edit homes and vehicles; no duplicate names
+
+**Decision:**
+
+- **Edit.** Each home and vehicle card has an Edit button. It opens the add form right under that card, filled in: name, details, and for vehicles personal or business use and who owns it.
+  - Kind is fixed. A vehicle doesn't become a home, because its upkeep list depends on its kind.
+  - Remove lives in that form. Its confirmation says how many upkeep items go with it.
+  - The quiet Remove link in the card footer is gone, because people couldn't find it.
+- **No duplicate names.** No two active homes, or two active vehicles, in a household may share a name. Names compare without case, spaces or punctuation (`gs_asset_key`), so "F-150", "f150" and "F 150" are the same.
+  - The page warns while the name is typed.
+  - The database refuses it (trigger `household_assets_unique_name`, SQLSTATE 23505) on add, rename, kind change or un-remove.
+  - The message suggests a distinguishing word, e.g. "F-150 (Lan's)".
+  - A home and a vehicle may share a name.
+- **Renaming** a home or vehicle renames its open upkeep tasks ("Oil change · F-150").
+
+**Why a trigger and not a unique index:** On 2026-12-02 production already held duplicates (two "Main house", two of one car, each with its own upkeep). A unique index would not build, and deleting either one would lose upkeep history. The trigger checks only new writes, so the old pairs stay editable. The Home page flags them ("You have two of …"), and the owner renames one or removes the extra.
