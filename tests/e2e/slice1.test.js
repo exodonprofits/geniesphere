@@ -316,6 +316,31 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().users.find(x => x.email === 'lan@example.com').password), 'new phrase 2026');
   step('forgot password: reset email requested from login; expired link refused; new password saved');
 
+  // Bot check on Forgot password once a Turnstile site key is set (stubbed widget, no network).
+  const ctx2 = await browser.newContext();
+  const p2 = await ctx2.newPage();
+  await p2.route('**/shared/vendor/supabase.min.js', r => r.fulfill({ path: FAKE, contentType: 'application/javascript' }));
+  await p2.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, r => r.fulfill({ body: '', contentType: 'text/css' }));
+  await p2.route(/^https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/, r => r.fulfill({ contentType: 'application/javascript',
+    body: 'window.turnstile = { render: function (el, o) { window.__ts = o; var b = document.createElement("button"); b.type = "button"; b.id = "ts-solve"; b.textContent = "I am human"; b.onclick = function () { o.callback("tok-1"); }; el.appendChild(b); return "w1"; }, reset: function () { window.__tsReset = (window.__tsReset || 0) + 1; } }; window.__gsTurnstileReady();' }));
+  await p2.addInitScript(() => { window.GS_TURNSTILE_SITE_KEY = '0x4AAAAtest'; });
+  await p2.goto(BASE + '/core/auth/forgot.html?email=lan@example.com');
+  await p2.waitForSelector('#captcha:not([hidden]) #ts-solve');
+  assert.strictEqual(await p2.evaluate(() => window.__ts.sitekey + '/' + window.__ts.action), '0x4AAAAtest/reset');
+  await p2.click('#submit');
+  assert.match(await p2.textContent('#status'), /Complete the security check first/);
+  await p2.click('#ts-solve');
+  await p2.evaluate(() => { const f = window.GenieSphere.getSupabase().functions.invoke; window.__bodies = []; window.GenieSphere.getSupabase().functions.invoke = function (n, o) { window.__bodies.push(o.body); return f.call(this, n, o); }; });
+  await p2.click('#submit');
+  await p2.waitForSelector('#sent:not([hidden])');
+  assert.deepStrictEqual(await p2.evaluate(() => window.__bodies), [{ email: 'lan@example.com', captchaToken: 'tok-1' }]);
+  // Sign-in shows no widget while Supabase's captcha switch is off.
+  await p2.goto(BASE + '/core/auth/login.html');
+  await p2.waitForSelector('#login-form');
+  assert.strictEqual(await p2.isVisible('#captcha'), false, 'no bot check on sign-in until captchaOnSignIn');
+  await ctx2.close();
+  step('Turnstile: forgot password waits for the bot check and sends its token; sign-in unchanged while the switch is off');
+
   // Back to the owner for the remaining steps.
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.session = { user: { id: 'u1', email: 'jimmy@example.com' } }; window.__fakeDb.save(d); });
   step('invite: owner creates a one-time link, invitee sets a password and joins as member; link cannot be reused');
@@ -383,6 +408,23 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.waitForFunction(() => !window.__fakeDb.load().household_tasks.some(t => t.title === 'Genie test task'));
   step('Genie: proposals save only on Approve, and Undo removes them');
 
+  // Genie routine: saved only on Approve as an active routine; Undo stops it.
+  await page.evaluate(() => { window.GenieSphere.ai.request = async () => ({ ok: true, usage: { today: 1, limit: 30 }, result: { reply: 'Tap Approve.', proposals: [{ type: 'routine.add', title: 'Genie bins out', kind: 'weekly', weekdays: [5, 2], monthDay: null, assignee: null, schedule: 'Every Tue and Fri' }] } }); });
+  await page.fill('#genie-chat .gs-genie-input', 'bins every tuesday and friday');
+  await page.press('#genie-chat .gs-genie-input', 'Enter');
+  await page.waitForSelector('.gs-genie-card-routine-add');
+  assert.strictEqual(await page.textContent('.gs-genie-card-routine-add .gs-genie-card-meta'), 'Every Tue and Fri · Anyone');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_routines.some(r => r.title === 'Genie bins out')), false, 'no routine before Approve');
+  await page.click('.gs-genie-card-routine-add button:has-text("Approve")');
+  await page.waitForSelector('.gs-genie-card-routine-add.gs-genie-card-done');
+  assert.match(await page.textContent('.gs-genie-card-routine-add .gs-genie-card-ok'), /Routine added: every Tue and Fri/);
+  const genieRoutine = await page.evaluate(() => window.__fakeDb.load().household_routines.find(r => r.title === 'Genie bins out'));
+  assert.ok(genieRoutine && genieRoutine.active !== false && genieRoutine.kind === 'weekly', 'routine saved');
+  assert.deepStrictEqual(genieRoutine.weekdays.slice().sort(), [2, 5]);
+  await page.click('.gs-genie-card-routine-add button:has-text("Undo")');
+  await page.waitForFunction(() => window.__fakeDb.load().household_routines.find(r => r.title === 'Genie bins out').active === false);
+  step('Genie: a routine proposal saves only on Approve; Undo stops it');
+
   // Floating Genie: opens over any page, approving refreshes the page underneath.
   await page.goto(BASE + '/modules/grocery/index.html');
   await page.waitForSelector('#items');
@@ -444,6 +486,52 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.waitForFunction(() => /Home Genie scheduled the next one/.test(document.querySelector('#status').textContent));
   await page.waitForSelector('#done-panel:not([hidden]) #done .gs-task');
   step('Tasks page: manual add, Home task completes and reschedules');
+
+  // Routines (0024, ADR-035). Fixed clock: Wednesday Nov 11, 2026.
+  await page.waitForSelector('#routines-panel:not([hidden]) #routine-add');
+  await page.click('#routine-add');
+  await page.fill('#r-title', 'Water the plants');
+  await page.selectOption('#r-kind', 'daily');
+  assert.strictEqual(await page.isVisible('#r-days-wrap'), false, 'no weekday picker for a daily routine');
+  await page.selectOption('#r-who', { label: 'Me' });
+  await page.click('#r-save');
+  await page.waitForFunction(() => /Added: Water the plants · every day\. First one Wed, Nov 11/.test(document.querySelector('#status').textContent));
+  await page.waitForSelector('#open .gs-task:has-text("Water the plants") .gs-task-source');
+  assert.strictEqual(await page.textContent('#open .gs-task:has-text("Water the plants") .gs-task-source'), 'Routine');
+  assert.strictEqual(await page.$$eval('#open .gs-task:has-text("Water the plants") button[aria-label^="Delete"]', els => els.length), 0, 'a routine task cannot be deleted');
+  await page.click('#open .gs-task:has-text("Water the plants") input[type=checkbox]');
+  await page.waitForFunction(() => /Done: Water the plants\. Next one Thu, Nov 12\./.test(document.querySelector('#status').textContent));
+  assert.strictEqual(await page.$$eval('#open .gs-task:has-text("Water the plants")', els => els.length), 0, 'nothing new until tomorrow');
+  await page.click('#routine-add');
+  await page.fill('#r-title', 'Trash out');
+  await page.click('#r-days button[aria-label="Wed"]');
+  await page.click('#r-days button[aria-label="Fri"]');
+  await page.click('#r-save');
+  await page.waitForFunction(() => /Added: Trash out · every Fri\. First one Fri, Nov 13/.test(document.querySelector('#status').textContent));
+  assert.strictEqual(await page.$$eval('#open .gs-task:has-text("Trash out")', els => els.length), 0, 'not due today, so not on the list yet');
+  await page.click('button[aria-label="Edit Trash out"]');
+  await page.selectOption('#r-kind', 'monthly');
+  await page.selectOption('#r-month', '0');
+  await page.click('#r-save');
+  await page.waitForFunction(() => /Saved: Trash out · monthly on the last day\. First one Mon, Nov 30/.test(document.querySelector('#status').textContent));
+  assert.ok((await page.textContent('#routines')).includes('Monthly on the last day · Anyone · next Mon, Nov 30'));
+  await page.click('#routine-add');
+  await page.fill('#r-title', 'No days');
+  await page.click('#r-days button[aria-label="Wed"]');
+  await page.click('#r-save');
+  await page.waitForFunction(() => /Pick at least one day of the week/.test(document.querySelector('#status').textContent));
+  await page.click('#r-cancel');
+  page.once('dialog', d => d.accept());
+  await page.click('button[aria-label="Stop Trash out"]');
+  await page.waitForFunction(() => /Stopped: Trash out/.test(document.querySelector('#status').textContent));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click('#routine-add');
+  await page.waitForTimeout(150);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'routines fit a phone');
+  await page.screenshot({ path: path.join(OUT, 'tasks-routines-phone.png'), fullPage: true });
+  await page.click('#r-cancel');
+  await page.setViewportSize({ width: 1100, height: 800 });
+  step('Routines: daily routine lands today, done schedules tomorrow; weekly not yet due; edit to last day of month; validation; stop');
 
   await page.goto(BASE + '/core/dashboard/index.html');
   await page.waitForFunction(() => /Upkeep: 1 home · 1 vehicle/.test(document.body.textContent));
@@ -528,6 +616,18 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.waitForSelector('#members li');
   assert.strictEqual(await page.isVisible('#invite-panel'), false, 'assistant: no invites');
   assert.strictEqual(await page.$$eval('.gs-role-select', els => els.length), 0, 'assistant: no role changes');
+  await page.goto(BASE + '/core/tasks/index.html');
+  await page.waitForSelector('#routines-panel:not([hidden])');
+  assert.strictEqual(await page.isVisible('#routine-add'), false, 'assistant: sees routines but cannot add one');
+  assert.strictEqual(await page.$$eval('#routines button', els => els.length), 0, 'assistant: cannot edit or stop routines');
+  await page.goto(BASE + '/core/genie/index.html');
+  await page.waitForSelector('#genie-chat .gs-genie-send:not([disabled])');
+  await page.evaluate(() => { window.GenieSphere.ai.request = async () => ({ ok: true, usage: { today: 3, limit: 30 }, result: { reply: 'Tap Approve.', proposals: [{ type: 'routine.add', title: 'Assistant routine', kind: 'daily', weekdays: null, monthDay: null, assignee: null, schedule: 'Every day' }] } }); });
+  await page.fill('#genie-chat .gs-genie-input', 'daily routine please');
+  await page.press('#genie-chat .gs-genie-input', 'Enter');
+  await page.click('.gs-genie-card-routine-add button:has-text("Approve")');
+  await page.waitForFunction(() => /Only an adult in the household can add routines/.test(document.querySelector('.gs-genie-card-routine-add .gs-genie-card-note').textContent));
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_routines.some(r => r.title === 'Assistant routine')), false);
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find(m => m.user_id === 'u1' && m.household_id === 'h1').role = 'owner'; window.__fakeDb.save(d); });
   step('assistant role: Home, Nutrition and Settings hide what an assistant cannot change');
 
@@ -820,6 +920,149 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   assert.strictEqual(await page.isVisible('#setup'), false, 'assistants never see the checklist');
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find(m => m.user_id === 'u1' && m.household_id === 'h1').role = 'owner'; window.__fakeDb.save(d); });
   step('setup checklist: done steps tick off, the next one is highlighted; Hide is remembered; assistants never see it');
+
+  // Homes & vehicles: edit, remove, duplicate names (0026, ADR-040).
+  await page.goto(BASE + '/modules/home/index.html');
+  await page.waitForSelector('.gs-asset');
+  const truck = await page.evaluate(() => window.__fakeDb.load().household_assets.find(a => a.name === 'F-150' && a.active !== false));
+  assert.ok(truck, 'the F-150 from earlier is there');
+  assert.ok(await page.isVisible('#asset-' + truck.id + ' .gs-asset-edit'), 'each home or vehicle has an Edit button');
+  // Adding the same vehicle again is caught as you type, and refused.
+  await page.click('#kind [data-kind=vehicle]');
+  await page.fill('#as-name', 'f150');
+  await page.waitForSelector('#as-dup:not([hidden])');
+  assert.match(await page.textContent('#as-dup'), /You already have “F-150”/);
+  const before = await page.evaluate(() => window.__fakeDb.load().household_assets.length);
+  await page.click('#as-btn');
+  assert.match(await page.textContent('#status'), /already have “F-150”/);
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_assets.length), before, 'no duplicate saved');
+  await page.fill('#as-name', 'F-150 (Lan’s)');
+  assert.strictEqual(await page.isVisible('#as-dup'), false, 'a distinguishing word clears the warning');
+  await page.fill('#as-name', '');
+  // Edit: same form, kind locked, saves in place.
+  await page.click('#asset-' + truck.id + ' .gs-asset-edit');
+  await page.waitForFunction(() => document.querySelector('#asset-panel-title').textContent === 'Edit F-150');
+  assert.strictEqual(await page.inputValue('#as-name'), 'F-150');
+  assert.strictEqual(await page.inputValue('#as-usage'), 'business');
+  assert.strictEqual(await page.inputValue('#as-owner'), 'Victoria Nails');
+  assert.ok(await page.$eval('#kind [data-kind=place]', b => b.disabled), 'a vehicle can\u2019t turn into a home');
+  await page.fill('#as-name', 'Work truck');
+  await page.fill('#as-desc', '2021 Ford F-150 XLT');
+  await page.click('#as-btn');
+  await page.waitForFunction(() => /Saved Work truck/.test(document.querySelector('#status').textContent));
+  const edited = await page.evaluate((id) => window.__fakeDb.load().household_assets.find(a => a.id === id), truck.id);
+  assert.deepStrictEqual([edited.name, edited.description, edited.usage, edited.owner_label], ['Work truck', '2021 Ford F-150 XLT', 'business', 'Victoria Nails']);
+  assert.strictEqual(await page.textContent('#asset-' + truck.id + ' .gs-panel-title'), 'Work truck');
+  assert.strictEqual(await page.textContent('#asset-panel-title'), 'Add another home or vehicle', 'the form goes back to adding');
+  // A duplicate made before this check is flagged; Edit → Remove clears it.
+  await page.evaluate(() => { const d = window.__fakeDb.load(); const home = d.household_assets.find(a => a.kind === 'place' && a.active !== false);
+    d.household_assets.push({ id: 'dup-home', household_id: home.household_id, kind: 'place', name: home.name.toUpperCase(), description: null, usage: 'personal', owner_label: null, active: true, created_at: '2026-11-11T00:00:00Z' });
+    window.__fakeDb.save(d); });
+  await page.reload();
+  await page.waitForSelector('#dup-note:not([hidden])');
+  assert.match(await page.textContent('#dup-note'), /You have two of “Main house”/i);
+  assert.ok(await page.isVisible('#asset-dup-home .gs-pill.warn'), 'both cards say they share a name');
+  await page.click('#asset-dup-home .gs-asset-edit');
+  await page.waitForSelector('#as-remove:not([hidden])');
+  assert.strictEqual(await page.textContent('#as-remove'), 'Remove home');
+  await page.click('#as-btn');
+  assert.match(await page.textContent('#as-dup'), /already have “Main house”/, 'saving an old duplicate unchanged still asks to rename it');
+  page.once('dialog', d => { assert.match(d.message(), /^Remove MAIN HOUSE\?/); d.accept(); });
+  await page.click('#as-remove');
+  await page.waitForFunction(() => /Removed MAIN HOUSE/.test(document.querySelector('#status').textContent));
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_assets.find(a => a.id === 'dup-home').active), false);
+  assert.strictEqual(await page.isVisible('#dup-note'), false, 'no duplicates left');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click('#asset-' + truck.id + ' .gs-asset-edit');
+  await page.waitForSelector('#as-remove:not([hidden])');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the edit form fits a phone');
+  assert.ok(await page.evaluate((id) => document.getElementById('asset-' + id).nextElementSibling.id === 'asset-panel', truck.id), 'the form opens right under the card');
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(OUT, 'home-edit-phone.png'), fullPage: false });
+  await page.click('#as-cancel');
+  await page.setViewportSize({ width: 1100, height: 800 });
+  step('Homes & vehicles: Edit in place (kind locked), Remove from Edit, duplicates caught as you type and refused, old ones flagged');
+
+  // Approvals inbox (0025, ADR-039): the Genies suggest; the owner approves, writes the vendor message, dismisses.
+  await page.evaluate(() => {
+    const d = window.__fakeDb.load();
+    d.household_tasks.push({ id: 't-agent', household_id: 'h1', title: 'Return library books', status: 'todo', completed_at: null, assigned_to: null, due_at: '2026-11-05T12:00:00Z' },
+      { id: 't-agent2', household_id: 'h1', title: 'Wash the car', status: 'todo', completed_at: null, assigned_to: null, due_at: '2026-11-06T12:00:00Z' });
+    d.household_vendors.push({ id: 'v-agent', household_id: 'h1', kind: 'vendor', name: 'Mike HVAC', trade: 'HVAC', phone: '(630) 555-0100 x12', email: null, active: true });
+    d.home_maintenance_items.push({ id: 'i-agent', household_id: 'h1', title: 'Furnace filter', every_days: 90, next_due: '2026-11-15', active: true, vendor_id: 'v-agent' });
+    const base = { status: 'pending', created_at: '2026-11-11T10:40:00Z' };
+    d.household_suggestions.push(
+      Object.assign({ id: 'sg1', household_id: 'h1', agent: 'chores', kind: 'chores.assign', title: 'Give “Return library books” to Jimmy',
+        detail: '6 days overdue and nobody has it. Jimmy has the fewest open tasks.', payload: { taskId: 't-agent', userId: 'u1', fromUserId: '' } }, base),
+      Object.assign({ id: 'sg2', household_id: 'h1', agent: 'chores', kind: 'chores.routine', title: 'Make “Water the lawn” a routine',
+        detail: 'Done 3 times since Oct 24. Every Sat would keep it on the list without anyone adding it.',
+        payload: { title: 'Water the lawn', kind: 'weekly', weekdays: [6], monthDay: null, userId: null, label: 'Every Sat' } }, base),
+      Object.assign({ id: 'sg3', household_id: 'h1', agent: 'upkeep', kind: 'upkeep.book_vendor', title: 'Book Mike HVAC: Furnace filter',
+        detail: 'Due Sun, Nov 15', payload: { itemId: 'i-agent', vendorId: 'v-agent', due: '2026-11-15' } }, base),
+      Object.assign({ id: 'sg4', household_id: 'h1', agent: 'chores', kind: 'chores.assign', title: 'Give “Wash the car” to Jimmy',
+        detail: '5 days overdue and nobody has it.', payload: { taskId: 't-agent2', userId: 'u1', fromUserId: '' } }, base),
+      Object.assign({ id: 'sg5', household_id: 'h2', agent: 'chores', kind: 'chores.assign', title: 'Other household', detail: '', payload: {} }, base));
+    d.agentRuns = 0;
+    window.__fakeDb.save(d);
+  });
+  await page.goto(BASE + '/core/dashboard/index.html');
+  await page.waitForSelector('#inbox:not([hidden]) .gs-inbox-item');
+  assert.strictEqual(await page.$$eval('#inbox-list > li', els => els.length), 4, 'this household\u2019s 4 suggestions, not the other household\u2019s');
+  assert.strictEqual(await page.textContent('#inbox-count'), '4 suggestions');
+  assert.ok(await page.evaluate(() => window.__fakeDb.load().agentRuns >= 1), 'opening the dashboard runs the agents for the household');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_tasks.find(t => t.id === 't-agent').assigned_to), null, 'nothing changed before Approve');
+  await page.screenshot({ path: path.join(OUT, 'dashboard-inbox.png'), fullPage: false });
+  const item = (n) => '#inbox-list > li:nth-child(' + n + ')';
+  await page.click(item(1) + ' button:has-text("Approve")');
+  await page.waitForSelector(item(1) + '.is-decided');
+  assert.match(await page.textContent(item(1) + ' .gs-inbox-note'), /on their list/);
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_tasks.find(t => t.id === 't-agent').assigned_to), 'u1', 'approve assigns the task');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_suggestions.find(x => x.id === 'sg1').status), 'approved');
+  await page.click(item(2) + ' button:has-text("Approve")');
+  await page.waitForSelector(item(2) + '.is-decided');
+  assert.strictEqual(await page.textContent(item(2) + ' .gs-inbox-note'), '✓ Routine added: every Sat.');
+  const lawn = await page.evaluate(() => window.__fakeDb.load().household_routines.find(r => r.title === 'Water the lawn'));
+  assert.ok(lawn && lawn.kind === 'weekly' && JSON.stringify(lawn.weekdays) === '[6]', 'approve adds the routine');
+  // Vendor message: the plain template when AI isn't available, then the AI's.
+  await page.evaluate(() => { window.GenieSphere.ai.request = async () => { throw new Error('busy'); }; });
+  await page.click(item(3) + ' button:has-text("Write the message")');
+  await page.waitForSelector(item(3) + ' .gs-inbox-text');
+  assert.match(await page.inputValue(item(3) + ' .gs-inbox-text'), /^Hi Mike, our furnace filter is due around .*Could you come by that week\?/);
+  assert.match(await page.getAttribute(item(3) + ' a:has-text("Open in Messages")', 'href'), /^sms:6305550100\?&body=Hi%20Mike/, 'texts the vendor\u2019s number, without the extension');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_suggestions.find(x => x.id === 'sg3').status), 'pending', 'writing it decides nothing');
+  await page.click(item(3) + ' button:has-text("Not now")');
+  await page.evaluate(() => { window.GenieSphere.ai.request = async (o) => ({ ok: true, result: { channel: 'text', subject: '', body: 'Hi Mike, this is Jimmy. Our furnace filter is due mid-November. Which day works for you? Thanks, Jimmy' }, _task: o.task }); });
+  await page.click(item(3) + ' button:has-text("Write the message")');
+  await page.waitForFunction((sel) => /which day works/i.test((document.querySelector(sel) || {}).value || ''), item(3) + ' .gs-inbox-text');
+  await page.fill(item(3) + ' .gs-inbox-text', 'Hi Mike, could you come Tuesday?');
+  assert.match(await page.getAttribute(item(3) + ' a:has-text("Open in Messages")', 'href'), /body=Hi%20Mike%2C%20could%20you%20come%20Tuesday%3F$/, 'the link follows edits');
+  await page.click(item(3) + ' button:has-text("Copy")');
+  await page.waitForSelector(item(3) + '.is-decided');
+  assert.match(await page.textContent(item(3) + ' .gs-inbox-note'), /Copied/);
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_suggestions.find(x => x.id === 'sg3').status), 'approved');
+  await page.click(item(4) + ' button:has-text("Dismiss")');
+  await page.waitForSelector(item(4) + '.is-decided');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_suggestions.find(x => x.id === 'sg4').status), 'dismissed');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_tasks.find(t => t.id === 't-agent2').assigned_to), null, 'dismiss changes nothing');
+  assert.strictEqual(await page.textContent('#inbox-count'), 'All done');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the inbox fits a phone');
+  await page.screenshot({ path: path.join(OUT, 'dashboard-inbox-phone.png'), fullPage: true });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#household-name').textContent === 'Nguyen Home');
+  await page.waitForTimeout(300);
+  assert.strictEqual(await page.isVisible('#inbox'), false, 'nothing pending: no inbox');
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_suggestions.push({ id: 'sg6', household_id: 'h1', agent: 'chores', kind: 'chores.assign', title: 'For adults only', detail: '', payload: {}, status: 'pending', created_at: '2026-11-11T10:40:00Z' });
+    d.household_members.find(m => m.user_id === 'u1' && m.household_id === 'h1').role = 'assistant'; d.agentRuns = 0; window.__fakeDb.save(d); });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#household-name').textContent === 'Nguyen Home');
+  await page.waitForTimeout(300);
+  assert.strictEqual(await page.isVisible('#inbox'), false, 'assistants don\u2019t see the inbox');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().agentRuns), 0, 'nor run the agents');
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_members.find(m => m.user_id === 'u1' && m.household_id === 'h1').role = 'owner';
+    d.household_suggestions = d.household_suggestions.filter(x => x.id !== 'sg6'); window.__fakeDb.save(d); });
+  step('Approvals inbox: suggestions change nothing until approved; assign, routine, vendor message (template, AI, edited), dismiss; adults only; fits a phone');
 
   // 9. Sign out from the shell
   await page.click('.gs-account-btn');

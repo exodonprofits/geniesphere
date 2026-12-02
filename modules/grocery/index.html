@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Grocery Genie · GenieSphere</title>
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201d" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261202a" />
 </head>
 <body data-gs-shell="grocery">
   <main class="gs-shell">
@@ -23,7 +23,7 @@
           <span class="gs-panel-icon" data-gs-icon="cart"></span>
           <div>
             <h2 id="list-title" class="gs-panel-title">This week’s list</h2>
-            <p id="summary" class="gs-panel-sub">Loading…</p>
+            <p id="summary" class="gs-panel-sub" data-gs-loading="Couldn’t load the list">Loading…</p>
           </div>
         </div>
         <button id="clear-checked" class="gs-btn" type="button" hidden>Clear checked</button>
@@ -61,12 +61,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201d"></script>
-  <script src="/shared/js/gs-client.js?v=20261201d"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201d"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201d"></script>
-  <script src="/core/household/household.js?v=20261201d"></script>
-  <script src="/modules/grocery/grocery-api.js?v=20261201d"></script>
+  <script src="/shared/js/app-config.js?v=20261202a"></script>
+  <script src="/shared/js/gs-client.js?v=20261202a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261202a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261202a"></script>
+  <script src="/core/household/household.js?v=20261202a"></script>
+  <script src="/modules/grocery/grocery-api.js?v=20261202a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -84,7 +84,7 @@
         return node;
       }
       function show(message, isError) {
-        status.textContent = message || '';
+        status.textContent = (isError ? GS.friendlyError(message) : message) || '';
         status.classList.toggle('gs-error', !!isError);
       }
       function storeById(id) { return id ? state.stores.find(function (s) { return s.id === id; }) || null : null; }
@@ -355,6 +355,7 @@
           GS.shell.revealHash();
         } catch (err) {
           show(err.message || 'Could not load the list.', true);
+          GS.shell.loadFailed();
         }
       })();
     })();

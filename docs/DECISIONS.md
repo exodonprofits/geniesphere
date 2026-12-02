@@ -272,3 +272,127 @@ Settings shows an "Activity" panel (owner and adults) grouped by day, filterable
 Each step links to the right page section (`GS.shell.revealHash`). The card shows progress, highlights the next step, and disappears once every step is done. "Hide for now" saves `household_member_prefs.setup_hidden_at` (0023) for that person and household, so it stays hidden on every device. Assistants and advisers never see the card.
 
 **Reason:** GenieSphere is sold as a done-for-you setup. A new household should look set up within minutes, and the features of the last releases (vendors, stores, advisers, the briefing) need to be easy to discover.
+
+## ADR-035 — Recurring household tasks (routines)
+
+**Decision:** Migration 0024 adds `household_routines`, schedules that put one ordinary household task on the list on its due day. These are chores such as "Trash out every Tuesday" or "Pay the pool service on the 1st". The design reuses Home upkeep's pattern (ADR-018): tasks carry `source_module 'routine'` and `source_ref 'routine:<id>'`, so they appear in Tasks, the morning briefing and the activity log without special cases.
+
+Owner decisions 2026-12-01:
+- **Appears on the due day**, not ahead. `routine_sync()` runs on every routine change and daily by pg_cron at 10:01 UTC, before 6 AM Chicago, so the briefing includes the day's routines.
+- **One open at a time.** An undone routine task stays overdue. Finishing it schedules the next occurrence after the later of the day it was done and its due day. Undo puts the routine back on that day. Nothing piles up.
+- **Owners and adults** create, change and stop routines. Everyone in the household sees them and completes their tasks. Advisers can be assigned one but don't see routines.
+- **Schedules:** every day; weekly on chosen weekdays; every 2 weeks on chosen weekdays (weeks counted from the Monday of the schedule's start); monthly on the 1st–28th or the last day. `gs_routine_next()` holds all date rules and is unit-tested on fixed dates.
+- **Changes follow through.** Renaming or reassigning a routine updates its open task; a new schedule replaces it; stopping removes it.
+- **Notifications:** a routine's task appearing notifies nobody, since the assignee expects it and the briefing shows it. Reassigning one notifies, as for any task. `notify_task_assigned` is redefined from 0019 with that one rule.
+
+**Reason:** Delegating routine work to a house manager is the most common daily need of the target households, and until now only home upkeep could repeat.
+
+## ADR-036 — Quality conventions: readable errors, failed loads, contrast
+
+**Decision** (quality pass, 2026-12-01). An automated audit (axe-core, WCAG 2.1 AA plus best practices) ran over all 11 pages at 390 px and 1280 px as owner, assistant and adviser, with an empty household and with every request failing. It led to three conventions:
+- **Errors in plain language.** `GenieSphere.friendlyError()` (`shared/js/gs-client.js`) turns network failures, expired sessions and permission refusals into a sentence a household member can act on. Every page's status line uses it, auth pages included.
+- **A failed load never looks frozen.** Loading placeholders carry `data-gs-loading="<text if it fails>"`. A page whose first load fails calls `GS.shell.loadFailed()`, which swaps them and adds **Try again** to the status line.
+- **Contrast.** `--gs-muted-2` is now `#646E8C`, which is 4.6:1 on `#F0F4FF` and 5.1:1 on white. It was `#8C96B3` (2.7:1) and used for phone tab labels, pills, group labels and done items.
+
+Also from the pass: the dashboard's quick-status `<aside>` became a labelled group (it was a landmark nested inside `main`). The Home Genie tile no longer promises inventory and warranty dates, which don't exist. `docs/FIRST-WEEK-SCRIPT.md` gives a pilot household a 7-day script.
+
+**Reason:** CLAUDE.md sets a premium quality bar: phone-first, polished, no console errors. A dropped connection or low-contrast text is the first thing a premium customer notices.
+
+## ADR-037 — Bot check on signed-out forms (Cloudflare Turnstile); Genie proposes routines
+
+**Decision (bot check):** GenieSphere's signed-out forms use Cloudflare Turnstile (free, no puzzles for most people, no ad tracking).
+
+- `core/auth/captcha.js` renders the widget only when `GenieSphereConfig.turnstileSiteKey` is set. With no key, it does nothing.
+- Forgot password sends the token as `captchaToken`. `gs-password-reset` checks it with Cloudflare's `siteverify` before any account lookup, but only when the Edge Function secret `TURNSTILE_SECRET_KEY` is set. When the secret is missing, it doesn't check.
+- Order of enabling: put the site key in `app-config.js` and deploy the site first, then set the secret. If the secret is set first, every reset request is refused.
+- Supabase Auth's own captcha switch (Authentication › Attack Protection) stays **off**. It is project-wide, and Voyage Genie, Mail Vault and the posting product share this project and send no token. Sign-in therefore shows no widget: Supabase ignores a token while the switch is off, so the widget would check nothing.
+- The code is ready for the switch. Setting `captchaOnSignIn: true` in `app-config.js` makes sign-in render the widget and send `options.captchaToken`. Turn it on together with the switch, once the other apps have moved off this project or send tokens too.
+- Until then, sign-in is protected by Supabase Auth's rate limits.
+
+**Decision (Genie routines):** Genie sees the household's active routines in its context, as title, schedule, who and next due. It can propose `routine.add` (title, kind, weekdays, monthDay, assignee).
+
+- The gateway rebuilds each proposal from validated fields:
+  - Day names are normalised to 0–6.
+  - Monthly days 29–31 become "last day".
+  - A proposal whose title matches an existing routine is dropped.
+- The browser saves the routine on Approve with `GS.tasks.saveRoutine`, under the person's own RLS. Only owners and adults can add routines; anyone else sees "Only an adult in the household can add routines."
+- Undo stops the routine.
+- Genie cannot change or stop routines. It points people to Tasks › Routines.
+
+**Not done (HSTS, ADR-024):** `max-age` stays at 1 day. The certificate was issued on or about 2026-11-30. AutoSSL renews a 90-day Let's Encrypt certificate about 30 days before it expires, so the first renewal is due around late January 2027. Raise the value to `31536000` only after that renewal has happened.
+
+**Reason:** Forgot password is the one public form that triggers email, so it is the abuse path that matters. The Supabase switch would break three other live apps.
+
+## ADR-038 — Product definition: a private team of AI assistants (chief of staff, departments, missions)
+
+**Decision:** GenieSphere is *a private team of AI assistants that keeps your homes, family and businesses running. It notices what's due, does the legwork, and only asks you to approve.* Every feature is checked against this sentence.
+
+- **Genie is the chief of staff.** It is the one assistant the person talks to. It knows the household, its members and roles, and everything the departments know.
+- **Departments, each with one agent and a narrow job.** An agent sees only its department's data and may propose only that department's actions.
+
+  | Department | Job | Builds on | Status |
+  |---|---|---|---|
+  | Household | upkeep, routines, chores, groceries, meals | Home, Tasks, Routines, Grocery, Nutrition, Vendors | active |
+  | Finance | card credits, renewals, annual fees, bills *due* (reminders only) | Benefits | active (Phase 1) |
+  | Business | licenses, insurance, filings, vendor contracts per business | new module | needs owner approval |
+  | Investment | dates and documents only (refi windows, policy renewals, adviser to-dos); never advice | folds into Finance/Business | not a department of its own |
+  | Leisure | trips and family events | Voyage Genie (separate product) | parked |
+
+  These are the five categories of the legacy GenieSphere (`dashboard/*.html`). Only the idea is kept. Legacy "agents" were a catalogue of single-purpose pages; those pages are reference, not scope. The legacy `medications` data and advice-style investment tools are not carried over.
+- **Missions are multi-step errands an agent runs over days.** A mission notices, prepares, reaches out, tracks, compares and closes out. For example, car insurance renewal: a quote packet built from known vehicles and drivers, a request to two or three independent agents, follow-ups, a side-by-side comparison, and the new renewal date filed. Every step that touches the outside world waits for a person's Approve.
+- **Approval first.** Agents propose; people approve. Agents never pay, buy, book, sign, give investment, legal, tax or medical advice, or contact anyone without an approved step. Any autonomy ("do small things on its own") is opt-in per agent, limited to reversible in-app actions, and logged in the activity log.
+- **For individuals, families and owners alike.** A single person is a household of one. Delegation (adult, assistant/house manager, adviser) uses the existing roles.
+- **Not "everything in life".** Breadth is general chatbots' game. GenieSphere wins on depth: it keeps structured household state, notices dates, and follows through. Do not rebuild the legacy catalogue of 730 single-purpose pages.
+
+**Order:**
+1. Phase 1: Approvals inbox, plus a morning run by the Household agents (upkeep and chores).
+2. Phase 2: specialist agents behind Genie chat, with per-agent autonomy settings.
+3. Phase 3: Finance agent, then Business (after approval as a module).
+4. Missions start with car insurance renewal once outbound contact is approved.
+
+**Reason:** The research (`docs/RESEARCH-VALIDATION-GENIESPHERE-PRIVATE-001-RESULT.md`) found that general AI assistants already answer questions well. They fail at persistent, structured household state and at follow-through. Segment B, busy owners of several businesses and properties, delegates rather than does. Approval-first keeps privacy and control, which are part of the product.
+
+## ADR-039 — Agents, Phase 1: the Approvals inbox (Upkeep and Chores Genies)
+
+**Decision:** Migration 0025 adds `household_suggestions` and two rule-based Household agents. Owner decisions 2026-12-01:
+
+- **Rules find, AI writes.**
+  - The checks are fixed SQL in `gs_agents_run`. They are free, predictable and tested (`tests/db/agents.sql`).
+  - AI only words a vendor message, and only when someone taps "Write the message". That goes through gateway task `agent.draft`. The model gets names, the job and the date, never phone numbers, emails or notes. If AI is unavailable, the browser uses a plain template.
+- **Owners and adults** see and decide suggestions (RLS read, plus `gs_suggestion_decide`). Assistants and advisers don't see the inbox; they get the tasks once approved.
+- **Suggest only.** The agents never change anything. Approving runs the action in the browser with the person's own permissions (`GS.tasks.assign` / `saveRoutine`), then records the decision. The applied action logs itself in the activity log.
+- **When they run:**
+  - Daily at 10:40 UTC: after `routine-sync`, and before the first morning briefing.
+  - Again whenever an owner or adult opens the dashboard.
+  - The morning briefing says how many suggestions wait. New suggestions make a briefing worth sending; old ones alone don't.
+
+**The checks:**
+
+- **Upkeep:** an upkeep job (not a renewal) whose vendor has a phone or email is due within 14 days, or up to 30 days overdue. Suggests "Book <vendor>: <job>".
+- **Chores:**
+  - A task more than a day overdue that nobody has: give it to the person (not an adviser) with the fewest open tasks. At most 3 per run.
+  - One person with 6+ tasks this week while another has at least 4 fewer: move the latest-due task, never a routine's or Home's. At most 1 per run.
+  - The same manual task done 3+ times in 90 days at a steady rhythm (daily, weekly, every 2 weeks, monthly) with no routine of that name: make it a routine.
+- **Limits and lifecycle:**
+  - At most 8 pending suggestions per household.
+  - Dedupe keys stop a dismissed suggestion from coming back.
+  - A pending suggestion closes itself as `resolved` when someone handled it another way, or `expired` when it is out of date or 14 days old.
+
+**Reason:** This is ADR-038's first step. It brings the "notices what's due, does the legwork, only asks you to approve" promise to data the household already keeps. It needs no new outbound contact, and the person still sends the vendor message from their own phone.
+
+## ADR-040 — Edit homes and vehicles; no duplicate names
+
+**Decision:**
+
+- **Edit.** Each home and vehicle card has an Edit button. It opens the add form right under that card, filled in: name, details, and for vehicles personal or business use and who owns it.
+  - Kind is fixed. A vehicle doesn't become a home, because its upkeep list depends on its kind.
+  - Remove lives in that form. Its confirmation says how many upkeep items go with it.
+  - The quiet Remove link in the card footer is gone, because people couldn't find it.
+- **No duplicate names.** No two active homes, or two active vehicles, in a household may share a name. Names compare without case, spaces or punctuation (`gs_asset_key`), so "F-150", "f150" and "F 150" are the same.
+  - The page warns while the name is typed.
+  - The database refuses it (trigger `household_assets_unique_name`, SQLSTATE 23505) on add, rename, kind change or un-remove.
+  - The message suggests a distinguishing word, e.g. "F-150 (Lan's)".
+  - A home and a vehicle may share a name.
+- **Renaming** a home or vehicle renames its open upkeep tasks ("Oil change · F-150").
+
+**Why a trigger and not a unique index:** On 2026-12-02 production already held duplicates (two "Main house", two of one car, each with its own upkeep). A unique index would not build, and deleting either one would lose upkeep history. The trigger checks only new writes, so the old pairs stay editable. The Home page flags them ("You have two of …"), and the owner renames one or removes the extra.

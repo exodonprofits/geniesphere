@@ -7,7 +7,10 @@
  *   GenieSphere.home.expiryOptions()                 [[date|null, label]] for renewals
  *   await GenieSphere.home.listAssets(householdId)   -> [asset] places first, then vehicles
  *   await GenieSphere.home.addAsset(householdId, { kind, name, description?, usage, ownerLabel? })
+ *   await GenieSphere.home.updateAsset(asset, { name, description?, usage, ownerLabel? })   kind can't change
  *   await GenieSphere.home.removeAsset(assetId)      // stops tracking it and its upkeep
+ *   GenieSphere.home.findDuplicate(assets, kind, name, exceptId?) -> asset | null   same name, any case/spacing (0026)
+ *   GenieSphere.home.duplicateMessage(name)         the message for one
  *   await GenieSphere.home.list(householdId)         -> [item] sorted by next_due
  *   await GenieSphere.home.add(householdId, assetId, [{ key?, title, everyDays, renewal?, leadDays?,
  *                                                      lastDone? | daysAgo? | nextDue? }])
@@ -41,6 +44,20 @@
   window.GenieSphere = window.GenieSphere || {};
   function db() { return window.GenieSphere.getSupabase(); }
   function check(res) { if (res.error) throw res.error; return res.data; }
+  function assetKey(name) { return String(name || '').toLowerCase().replace(/[\s._,'"\/()-]+/g, ''); }
+  function duplicateMessage(name) {
+    var n = String(name || '').trim();
+    return 'You already have “' + n + '”. If it’s a second one, add something to tell them apart, e.g. “' + n + ' (Lan’s)”.';
+  }
+  // Columns a person can set (kind is set once, on add).
+  function assetRow(a) {
+    var business = a.kind === 'vehicle' && a.usage === 'business';
+    return {
+      name: String(a.name || '').trim().slice(0, 60), description: (a.description || '').trim().slice(0, 80) || null,
+      usage: business ? 'business' : 'personal',
+      owner_label: business ? ((a.ownerLabel || '').trim().slice(0, 80) || null) : null
+    };
+  }
   var COLS = 'id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days, vendor_id, active, created_at';
   var VENDOR_COLS = 'id, kind, name, trade, company, phone, email, notes, created_at';
   var TRADES = ['Plumber', 'Electrician', 'HVAC', 'Handyman', 'Landscaper', 'Lawn care', 'Snow removal', 'Pool & spa', 'Pest control',
@@ -137,15 +154,28 @@
         .eq('household_id', householdId).eq('active', true).order('created_at', { ascending: true }));
       return rows.sort(function (a, b) { return (a.kind === b.kind ? 0 : a.kind === 'place' ? -1 : 1); });
     },
+    // Same rule as the database (gs_asset_key, 0026): no case, spaces or punctuation.
+    assetKey: assetKey,
+    findDuplicate: function (assets, kind, name, exceptId) {
+      var k = assetKey(name);
+      if (!k) return null;
+      return (assets || []).find(function (a) { return a.kind === kind && a.id !== exceptId && a.active !== false && assetKey(a.name) === k; }) || null;
+    },
+    duplicateMessage: duplicateMessage,
     async addAsset(householdId, a) {
-      var row = {
-        household_id: householdId, kind: a.kind === 'vehicle' ? 'vehicle' : 'place',
-        name: String(a.name || '').trim().slice(0, 60), description: (a.description || '').trim().slice(0, 80) || null,
-        usage: a.kind === 'vehicle' && a.usage === 'business' ? 'business' : 'personal',
-        owner_label: a.kind === 'vehicle' && a.usage === 'business' ? ((a.ownerLabel || '').trim().slice(0, 80) || null) : null
-      };
+      var row = assetRow(a);
+      row.household_id = householdId;
+      row.kind = a.kind === 'vehicle' ? 'vehicle' : 'place';
       if (!row.name) throw new Error('Give it a name, e.g. “Lake house” or “F-150”.');
       var out = check(await db().from('household_assets').insert(row).select(ASSET_COLS));
+      return out[0];
+    },
+    async updateAsset(asset, a) {
+      var row = assetRow({ kind: asset.kind, name: a.name, description: a.description, usage: a.usage, ownerLabel: a.ownerLabel });
+      if (!row.name) throw new Error('Give it a name, e.g. “Lake house” or “F-150”.');
+      row.updated_at = new Date().toISOString();
+      var out = check(await db().from('household_assets').update(row).eq('id', asset.id).select(ASSET_COLS));
+      if (!out || !out.length) throw new Error('Only an adult in the household can change homes and vehicles.');
       return out[0];
     },
     // The database stops tracking its upkeep too (0011 trigger).

@@ -22,6 +22,13 @@ if ((location.protocol === "http:" || /^www\./i.test(location.hostname)) && /(^|
 window.GenieSphereConfig = window.GenieSphereConfig || {
   supabaseUrl: window.GS_SUPABASE_URL || "https://nxgtefbqizvihwikqnaw.supabase.co",
   supabaseAnonKey: window.GS_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im54Z3RlZmJxaXp2aWh3aWtxbmF3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5NzM5NjIsImV4cCI6MjEwOTU0OTk2Mn0.mHDoeUzaWn0tFF_wbNw9rAZhPDtAB6VAU07hfkXgApk",
+  // Cloudflare Turnstile site key (public; ADR-037). Empty = no bot check. The secret key is an
+  // Edge Function secret (TURNSTILE_SECRET_KEY) in Supabase, never here.
+  turnstileSiteKey: window.GS_TURNSTILE_SITE_KEY || "",
+  // Sign-in sends a Turnstile token only once Supabase Auth's own captcha switch is on
+  // (Authentication > Attack Protection). That switch is project-wide, so it stays off while other
+  // apps share the project; until then a widget on sign-in would check nothing.
+  captchaOnSignIn: window.GS_CAPTCHA_ON_SIGN_IN === true,
   appName: "GenieSphere",
   environment: "production"
 };

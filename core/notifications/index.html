@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Notifications · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201d" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261202a" />
 </head>
 <body data-gs-shell="notifications">
   <main class="gs-shell">
@@ -13,7 +13,7 @@
       <div>
         <p class="gs-eyebrow"><span data-gs-icon="bell"></span>Account</p>
         <h1 class="gs-title">Your <em>notifications</em></h1>
-        <p id="household-label" class="gs-subtitle">Loading…</p>
+        <p id="household-label" class="gs-subtitle" data-gs-loading="Couldn’t load your household">Loading…</p>
       </div>
     </header>
     <p id="status" class="gs-status" role="status"></p>
@@ -77,12 +77,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201d"></script>
-  <script src="/shared/js/gs-client.js?v=20261201d"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201d"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201d"></script>
-  <script src="/core/household/household.js?v=20261201d"></script>
-  <script src="/core/notifications/notifications.js?v=20261201d"></script>
+  <script src="/shared/js/app-config.js?v=20261202a"></script>
+  <script src="/shared/js/gs-client.js?v=20261202a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261202a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261202a"></script>
+  <script src="/core/household/household.js?v=20261202a"></script>
+  <script src="/core/notifications/notifications.js?v=20261202a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -97,7 +97,7 @@
         return node;
       }
       function show(message, isError) {
-        $('status').textContent = message || '';
+        $('status').textContent = (isError ? GS.friendlyError(message) : message) || '';
         $('status').classList.toggle('gs-error', !!isError);
       }
       function ago(iso) {
@@ -220,6 +220,7 @@
           GS.shell.revealHash();
         } catch (err) {
           show(err.message || 'Could not load notifications.', true);
+          GS.shell.loadFailed();
         }
       })();
     })();

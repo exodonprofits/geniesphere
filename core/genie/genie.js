@@ -12,6 +12,7 @@
  * Proposal shapes (from the gateway, task "genie.chat"):
  *   { type: 'task.add', title, dueDate?, assignee? }        assignee = member display name
  *   { type: 'task.assign', taskId, title, assignee }
+ *   { type: 'routine.add', title, kind, weekdays, monthDay, assignee?, schedule }   // ADR-035; adults only (RLS)
  *   { type: 'grocery.add', items: [{ name, quantity? }] }
  *   { type: 'draft', channel: 'text'|'email', to?, subject?, body }   // copied or opened, never sent
  *
@@ -26,6 +27,7 @@
     ['Answer', 'questions about your tasks, homes, vehicles, groceries and meal plans'],
     ['Suggest', 'tasks with a due date and who should do them'],
     ['Assign', 'open tasks to someone in the household'],
+    ['Repeat', 'chores on a schedule as routines, e.g. trash out every Tuesday'],
     ['Add', 'items to the grocery list'],
     ['Draft', 'a text or email to a vendor; you send it yourself']
   ];
@@ -39,6 +41,7 @@
   function localDay(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function short(d) { return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); }
 
+  function lowerFirst(s) { return s ? s.charAt(0).toLowerCase() + s.slice(1) : s; }
   function memberName(m) { return String(m.name || m.email || 'Someone').split('@')[0]; }
   function findMember(members, name) {
     var n = String(name || '').trim().toLowerCase();
@@ -98,6 +101,17 @@
         if (!to) throw new Error('Genie couldn’t find “' + p.assignee + '” in the household.');
         await GS.tasks.assign(p.taskId, to.userId);
         return { text: 'Assigned to ' + memberName(to), undo: function () { return GS.tasks.assign(p.taskId, null); } };
+      }
+      if (p.type === 'routine.add') {
+        var owner = findMember(members, p.assignee);
+        var routine;
+        try {
+          routine = await GS.tasks.saveRoutine(householdId, { title: p.title, kind: p.kind, weekdays: p.weekdays || [], monthDay: p.monthDay, assignedTo: owner ? owner.userId : null });
+        } catch (err) {
+          if (/row-level security|permission denied/i.test(String(err && err.message))) throw new Error('Only an adult in the household can add routines.');
+          throw err;
+        }
+        return { text: 'Routine added: ' + lowerFirst(GS.tasks.routineLabel(routine)) + (owner ? ' for ' + memberName(owner) : ''), undo: function () { return GS.tasks.stopRoutine(routine.id); } };
       }
       if (p.type === 'grocery.add') {
         var res = await GS.grocery.addItems(householdId, p.items || []);

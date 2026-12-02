@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Home upkeep · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261201d" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261202a" />
 </head>
 <body data-gs-shell="home">
   <main class="gs-shell">
@@ -13,13 +13,14 @@
       <div>
         <p class="gs-eyebrow"><span data-gs-icon="wrench"></span>Home Genie</p>
         <h1 class="gs-title">Homes &amp; <em>vehicles</em></h1>
-        <p id="household-label" class="gs-subtitle">Loading…</p>
+        <p id="household-label" class="gs-subtitle" data-gs-loading="Couldn’t load your household">Loading…</p>
         <div id="filter" class="gs-seg" role="group" aria-label="Show" hidden></div>
       </div>
     </header>
     <p id="status" class="gs-status" role="status"></p>
 
-    <!-- One card per place or vehicle -->
+    <!-- One card per place or vehicle; a note when two share a name (0026) -->
+    <p id="dup-note" class="gs-dup-note" role="note" hidden></p>
     <div id="assets"></div>
 
     <!-- Vendors & staff (0020, ADR-030) -->
@@ -98,7 +99,7 @@
           <span class="gs-panel-icon" data-gs-icon="sparkle"></span>
           <div>
             <h2 id="asset-panel-title" class="gs-panel-title">Add a home or vehicle</h2>
-            <p class="gs-panel-sub">Homes you live in, and the family’s vehicles. Mark business vehicles so they can be handed off or filtered. Rentals live in Rental Genie.</p>
+            <p id="asset-panel-sub" class="gs-panel-sub">Homes you live in, and the family’s vehicles. Mark business vehicles so they can be handed off or filtered. Rentals live in Rental Genie.</p>
           </div>
         </div>
       </div>
@@ -108,8 +109,9 @@
           <button type="button" class="gs-seg-btn" data-kind="vehicle" aria-pressed="false">Vehicle</button>
         </div>
         <label class="gs-label">Name
-          <input id="as-name" class="gs-input" type="text" maxlength="60" placeholder="e.g. Main house" autocomplete="off" />
+          <input id="as-name" class="gs-input" type="text" maxlength="60" placeholder="e.g. Main house" autocomplete="off" aria-describedby="as-dup" />
         </label>
+        <p id="as-dup" class="gs-field-warn" role="alert" hidden></p>
         <label class="gs-label">Details <span class="gs-label-hint">(optional)</span>
           <input id="as-desc" class="gs-input" type="text" maxlength="80" placeholder="e.g. South Elgin" autocomplete="off" />
         </label>
@@ -119,24 +121,28 @@
         <label id="as-owner-wrap" class="gs-label" hidden>Owned by <span class="gs-label-hint">(optional)</span>
           <input id="as-owner" class="gs-input" type="text" maxlength="80" placeholder="e.g. Victoria Nails" autocomplete="off" />
         </label>
-        <button id="as-btn" class="gs-btn gs-btn-primary gs-asset-form-btn" type="submit">Next: choose upkeep</button>
+        <div class="gs-row gs-asset-form-actions">
+          <button id="as-btn" class="gs-btn gs-btn-primary gs-asset-form-btn" type="submit">Next: choose upkeep</button>
+          <button id="as-cancel" class="gs-btn" type="button" hidden>Cancel</button>
+          <button id="as-remove" class="gs-btn gs-btn-danger-quiet" type="button" hidden>Remove</button>
+        </div>
       </form>
     </section>
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261201d"></script>
-  <script src="/shared/js/gs-client.js?v=20261201d"></script>
-  <script src="/shared/js/gs-auth.js?v=20261201d"></script>
-  <script src="/shared/components/gs-shell.js?v=20261201d"></script>
-  <script src="/core/household/household.js?v=20261201d"></script>
-  <script src="/modules/home/home-api.js?v=20261201d"></script>
+  <script src="/shared/js/app-config.js?v=20261202a"></script>
+  <script src="/shared/js/gs-client.js?v=20261202a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261202a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261202a"></script>
+  <script src="/core/household/household.js?v=20261202a"></script>
+  <script src="/modules/home/home-api.js?v=20261202a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
       var H = GS.home;
       var state = { ctx: null, canEdit: false, assets: [], items: [], vendors: [], filter: 'all', open: {}, setupFor: null, kind: 'place', adding: {},
-                    vendorKind: 'vendor', editing: null };
+                    vendorKind: 'vendor', editing: null, editingAsset: null };
       var PLACEHOLDERS = {
         place: ['e.g. Main house, Lake house', 'e.g. South Elgin'],
         vehicle: ['e.g. F-150', 'e.g. 2022 Ford F-150']
@@ -154,7 +160,7 @@
         return span;
       }
       function show(message, isError) {
-        $('status').textContent = message || '';
+        $('status').textContent = (isError ? GS.friendlyError(message) : message) || '';
         $('status').classList.toggle('gs-error', !!isError);
       }
       function frequencySelect(value, label) {
@@ -422,9 +428,19 @@
         sub.appendChild(el('span', 'gs-pill gs-asset-use gs-use-' + asset.usage, H.usageLabel(asset)));
         titles.appendChild(sub);
         left.appendChild(titles);
+        if (H.findDuplicate(state.assets, asset.kind, asset.name, asset.id)) sub.appendChild(el('span', 'gs-pill warn', 'Same name as another'));
         head.appendChild(left);
-        head.appendChild(el('span', 'gs-pill gs-pill-lg ' + (due ? 'warn' : items.length ? 'ok' : ''),
+        var right = el('div', 'gs-asset-head-right');
+        right.appendChild(el('span', 'gs-pill gs-pill-lg ' + (due ? 'warn' : items.length ? 'ok' : ''),
           due ? due + ' due soon' : items.length ? 'On track' : 'No upkeep yet'));
+        if (state.canEdit) {
+          var edit = el('button', 'gs-btn gs-btn-sm gs-asset-edit', 'Edit');
+          edit.type = 'button';
+          edit.setAttribute('aria-label', 'Edit or remove ' + asset.name);
+          edit.addEventListener('click', function () { openAssetEdit(asset); });
+          right.appendChild(edit);
+        }
+        head.appendChild(right);
         card.appendChild(head);
 
         if (!items.length) {
@@ -461,27 +477,39 @@
           add.addEventListener('click', function () { state.adding[asset.id] = !state.adding[asset.id]; state.open[asset.id] = true; renderAssets(); });
           tools.appendChild(add);
         }
-        var rm = el('button', 'gs-link-btn gs-link-quiet', 'Remove');
-        rm.type = 'button';
-        rm.setAttribute('aria-label', 'Stop tracking ' + asset.name);
-        rm.addEventListener('click', async function () {
-          if (!window.confirm('Stop tracking ' + asset.name + ' and its upkeep? Its open tasks are removed too.')) return;
-          rm.disabled = true;
-          try { await H.removeAsset(asset.id); show('Stopped tracking ' + asset.name + '.'); await load(); }
-          catch (err) { show(err.message, true); rm.disabled = false; }
-        });
-        tools.appendChild(rm);
         foot.appendChild(tools);
         card.appendChild(foot);
         return card;
       }
 
+      // While editing, the form sits right under the card being edited.
+      var assetPanelHome = document.createComment('asset-panel');
+      $('asset-panel').before(assetPanelHome);
+      function placeAssetPanel() {
+        var panel = $('asset-panel');
+        var card = state.editingAsset && document.getElementById('asset-' + state.editingAsset.id);
+        if (card) card.after(panel); else assetPanelHome.after(panel);
+        panel.classList.toggle('gs-asset-editing', !!card);
+      }
       function renderAssets() {
         var box = $('assets');
+        assetPanelHome.after($('asset-panel'));
         box.textContent = '';
         state.assets.filter(function (a) { return state.filter === 'all' || a.usage === state.filter; })
           .forEach(function (a) { box.appendChild(assetCard(a)); });
-        $('asset-panel-title').textContent = state.assets.length ? 'Add another home or vehicle' : 'Add a home or vehicle';
+        if (!state.editingAsset) $('asset-panel-title').textContent = state.assets.length ? 'Add another home or vehicle' : 'Add a home or vehicle';
+        placeAssetPanel();
+        // Duplicates made before 0026: say so once, plainly.
+        var seen = {}, dups = [];
+        state.assets.forEach(function (a) {
+          var k = a.kind + ':' + H.assetKey(a.name);
+          if (seen[k] && dups.indexOf(seen[k]) === -1) dups.push(seen[k]);
+          seen[k] = seen[k] || a.name;
+        });
+        var note = $('dup-note');
+        note.hidden = !dups.length || !state.canEdit;
+        note.textContent = dups.length ? 'You have two of ' + dups.map(function (n) { return '“' + n + '”'; }).join(' and ') +
+          '. Tap Edit on one to rename it, or remove the extra (its upkeep goes with it).' : '';
       }
 
       // ── Setup: choose upkeep for one place or vehicle ──
@@ -573,12 +601,97 @@
         if (b) setKind(b.dataset.kind);
       });
       $('as-usage').addEventListener('change', function () { $('as-owner-wrap').hidden = $('as-usage').value === 'personal'; });
+
+      // Duplicate names (0026): warn as they type, refuse on save.
+      function checkDuplicate() {
+        var dup = H.findDuplicate(state.assets, state.kind, $('as-name').value, state.editingAsset && state.editingAsset.id);
+        var msg = dup ? H.duplicateMessage(dup.name) : '';
+        $('as-dup').textContent = msg;
+        $('as-dup').hidden = !dup;
+        $('as-name').setAttribute('aria-invalid', dup ? 'true' : 'false');
+        return msg;
+      }
+      $('as-name').addEventListener('input', checkDuplicate);
+
+      // Edit or remove a home or vehicle, in the same form.
+      function openAssetEdit(asset) {
+        state.editingAsset = asset;
+        state.setupFor = null;
+        $('setup-panel').hidden = true;
+        setKind(asset.kind);
+        $('kind').querySelectorAll('.gs-seg-btn').forEach(function (b) { b.disabled = true; });
+        $('as-name').value = asset.name;
+        $('as-desc').value = asset.description || '';
+        $('as-usage').value = asset.usage || 'personal';
+        $('as-owner').value = asset.owner_label || '';
+        $('as-owner-wrap').hidden = asset.kind !== 'vehicle' || $('as-usage').value === 'personal';
+        $('asset-panel-title').textContent = 'Edit ' + asset.name;
+        $('asset-panel-sub').textContent = 'Change its name or details. Its upkeep and history stay as they are.';
+        $('as-btn').textContent = 'Save changes';
+        $('as-cancel').hidden = false;
+        $('as-remove').hidden = false;
+        $('as-remove').textContent = 'Remove ' + (asset.kind === 'vehicle' ? 'vehicle' : 'home');
+        checkDuplicate();
+        $('asset-panel').hidden = false;
+        placeAssetPanel();
+        $('asset-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        $('as-name').focus({ preventScroll: true });
+      }
+      var ADD_SUB = $('asset-panel-sub').textContent;
+      function closeAssetEdit() {
+        state.editingAsset = null;
+        $('kind').querySelectorAll('.gs-seg-btn').forEach(function (b) { b.disabled = false; });
+        $('as-name').value = ''; $('as-desc').value = ''; $('as-owner').value = '';
+        $('as-usage').value = 'personal';
+        setKind('place');
+        $('as-btn').textContent = 'Next: choose upkeep';
+        $('as-cancel').hidden = true;
+        $('as-remove').hidden = true;
+        $('asset-panel-sub').textContent = ADD_SUB;
+        $('asset-panel-title').textContent = state.assets.length ? 'Add another home or vehicle' : 'Add a home or vehicle';
+        checkDuplicate();
+        placeAssetPanel();
+      }
+      $('as-cancel').addEventListener('click', function () {
+        var id = state.editingAsset && state.editingAsset.id;
+        closeAssetEdit();
+        var card = id && document.getElementById('asset-' + id);
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      $('as-remove').addEventListener('click', async function () {
+        var asset = state.editingAsset;
+        if (!asset) return;
+        var n = state.items.filter(function (i) { return i.asset_id === asset.id; }).length;
+        var what = n ? ' and its ' + n + ' upkeep item' + (n === 1 ? '' : 's') : '';
+        if (!window.confirm('Remove ' + asset.name + what + '? Open upkeep tasks for it are removed too. Past activity stays in the log.')) return;
+        $('as-remove').disabled = true;
+        try {
+          await H.removeAsset(asset.id);
+          closeAssetEdit();
+          show('Removed ' + asset.name + '.');
+          await load();
+        } catch (err) { show(err.message, true); }
+        finally { $('as-remove').disabled = false; }
+      });
+
       $('asset-form').addEventListener('submit', async function (e) {
         e.preventDefault();
+        var dupMsg = checkDuplicate();
+        if (dupMsg) { show(dupMsg, true); $('as-name').focus(); return; }
         $('as-btn').disabled = true;
+        var fields = { kind: state.kind, name: $('as-name').value, description: $('as-desc').value,
+          usage: $('as-usage').value, ownerLabel: $('as-owner').value };
         try {
-          var asset = await H.addAsset(state.ctx.householdId, { kind: state.kind, name: $('as-name').value, description: $('as-desc').value,
-            usage: $('as-usage').value, ownerLabel: $('as-owner').value });
+          if (state.editingAsset) {
+            var saved = await H.updateAsset(state.editingAsset, fields);
+            closeAssetEdit();
+            show('Saved ' + saved.name + '.');
+            await load();
+            var card = document.getElementById('asset-' + saved.id);
+            if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            return;
+          }
+          var asset = await H.addAsset(state.ctx.householdId, fields);
           $('as-name').value = ''; $('as-desc').value = ''; $('as-owner').value = '';
           $('as-usage').value = 'personal'; $('as-owner-wrap').hidden = true;
           await load();
@@ -643,6 +756,7 @@
           GS.shell.revealHash();
         } catch (err) {
           show(err.message || 'Could not load Home Genie.', true);
+          GS.shell.loadFailed();
         }
       })();
     })();
