@@ -421,3 +421,19 @@ Also from the pass: the dashboard's quick-status `<aside>` became a labelled gro
   - The morning briefing counts household-wide suggestions plus the person's own, and skips snoozed ones.
 
 **Reason:** ADR-038 lists Finance as the next department. The owner-private rule of ADR-027 is part of the product promise ("only you see this"), so the inbox learned per-person visibility rather than bending the rule.
+
+## ADR-042 — Family documents in Home (people as a third kind)
+
+**Decision:** Home tracks the family's documents that expire: passport, driver's license, Global Entry, TSA PreCheck. Migration 0028.
+
+- **A person is a third kind in `household_assets`** (`'person'`), beside homes and vehicles. A document is a renewal item on that person (`home_maintenance_items`), so everything Home already has applies unchanged:
+  - a task "Passport · Lan" appears `lead_days` before expiry;
+  - the Chores Genie can suggest who takes it, and the morning briefing and weekly summary list it;
+  - names are unique per kind (0026), removing a person stops their documents, and the activity log says "person".
+- **Only the expiry date is stored.** Never the document number (never-store list). The form asks for the exact date from the document; a document without a date is skipped, not guessed.
+- **Lead times are long on purpose:** passport 270 days, because many countries require 6 months' validity and renewal takes weeks; Global Entry 240; TSA PreCheck 180; driver's license 90. `lead_days` now allows up to 300 and `every_days` up to 3650 (10-year passports; 5 for under-16s).
+- **A document's term restarts when renewed** (`term_from_renewal`). "Renewed", or completing its task, sets the next expiry to today + term, unlike a plate sticker or policy, which moves on from its old expiry. The row has the date field to correct it from the new document.
+- **Places gain "Home insurance renewal"** (yearly, 30 days ahead) in their checklist.
+- **No new module and no new Genie.** Documents are household upkeep (ADR-038, Household department). Advisers with the homes toggle (ADR-029) see people and expiry dates, as they see homes and vehicles.
+
+**Reason:** The owner asked for the next build; option 1 (renewals) turned out to be mostly built for vehicles already. What was missing is the people side: an expired passport or license is the classic missed trip in a busy family, and it needs months of notice rather than a week. Reusing the renewal machinery kept it to one small migration and no new service.
