@@ -11,11 +11,11 @@
  * text is kept: proposal cards are shown once, when Genie makes them.
  *
  * After an approved proposal (or its undo) it fires
- *   window 'gs:data-changed'  { detail: { kind: 'tasks' | 'grocery' } }
+ *   window 'gs:data-changed'  { detail: { kind: 'tasks' | 'grocery' | 'home' } }
  * so the page underneath can refresh its own list.
  *
  * Requires gs-client.js, gs-auth.js, household.js, gs-shell.js, ai-gateway.js,
- * tasks.js, grocery-api.js and genie.js.
+ * tasks.js, grocery-api.js, home-api.js and genie.js.
  */
 (function () {
   window.GenieSphere = window.GenieSphere || {};
@@ -26,14 +26,16 @@
   var SUGGESTIONS = {
     grocery: ['What do I need for this week’s dinners?', 'Add milk, eggs and bananas'],
     nutrition: ['What’s for dinner this week?', 'Add this week’s dinner basics to groceries'],
-    home: ['What upkeep is coming up?', 'Draft a text to book the furnace service'],
+    home: ['What upkeep is coming up?', 'Lan’s passport expires April 2, 2031', 'Add our plumber Joe, 630-555-0142'],
     tasks: ['What’s overdue?', 'Who has the most on their plate?'],
     _: ['What’s due this week?', 'Plan Saturday’s chores for the family', 'Draft a text to book the furnace service', 'Add milk, eggs and bananas to groceries']
   };
   var KIND = {
     'task.add': ['list', 'New task'], 'task.assign': ['list', 'Assign'],
     'routine.add': ['clock', 'New routine'],
-    'grocery.add': ['cart', 'Grocery list'], 'draft': ['mail', 'Draft']
+    'grocery.add': ['cart', 'Grocery list'], 'draft': ['mail', 'Draft'],
+    'home.asset.add': ['house', 'Add to Home'], 'home.item.add': ['wrench', 'Upkeep'], 'home.item.done': ['wrench', 'Mark done'],
+    'vendor.add': ['user', 'New vendor']
   };
 
   function el(tag, cls, text) {
@@ -51,7 +53,11 @@
   function changed(kind) {
     try { window.dispatchEvent(new CustomEvent('gs:data-changed', { detail: { kind: kind } })); } catch (e) { /* old browser */ }
   }
-  function kindOf(p) { return p.type === 'grocery.add' ? 'grocery' : 'tasks'; }
+  function kindOf(p) { return p.type === 'grocery.add' ? 'grocery' : /^(home|vendor)\./.test(p.type) ? 'home' : 'tasks'; }
+  function longDay(iso) {
+    var p = String(iso).split('-');
+    return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
 
   // ── Session memory (this browser tab only) ──
   function loadHistory(householdId) {
@@ -120,10 +126,11 @@
 
     function proposalCard(p) {
       var kind = KIND[p.type] || ['sparkle', 'Suggestion'];
-      var card = el('div', 'gs-genie-card gs-genie-card-' + p.type.replace('.', '-'));
+      var card = el('div', 'gs-genie-card gs-genie-card-' + p.type.replace(/\./g, '-'));
       var head = el('div', 'gs-genie-card-head');
       head.appendChild(icon(kind[0]));
-      head.appendChild(el('span', 'gs-genie-card-kind', p.type === 'draft' ? (p.channel === 'email' ? 'Draft email' : 'Draft text') : kind[1]));
+      head.appendChild(el('span', 'gs-genie-card-kind', p.type === 'draft' ? (p.channel === 'email' ? 'Draft email' : 'Draft text')
+        : p.type === 'home.item.add' && p.assetKind === 'person' ? 'Document' : p.type === 'home.item.add' && p.renewal ? 'Renewal' : kind[1]));
       card.appendChild(head);
 
       if (p.type === 'task.add') {
@@ -139,6 +146,20 @@
         var ul = el('ul', 'gs-genie-card-items');
         (p.items || []).forEach(function (it) { ul.appendChild(el('li', null, it.name + (it.quantity ? ' · ' + it.quantity : ''))); });
         card.appendChild(ul);
+      } else if (p.type === 'home.asset.add') {
+        card.appendChild(el('p', 'gs-genie-card-title', p.name));
+        card.appendChild(el('p', 'gs-genie-card-meta', (p.kind === 'vehicle' ? 'Vehicle' : p.kind === 'person' ? 'Person (for documents)' : 'Home') +
+          (p.description ? ' · ' + p.description : '') + (p.business ? ' · Business' : '')));
+      } else if (p.type === 'home.item.add') {
+        card.appendChild(el('p', 'gs-genie-card-title', p.title + ' · ' + p.assetName));
+        card.appendChild(el('p', 'gs-genie-card-meta', p.expires ? 'Expires ' + longDay(p.expires) + (p.assetKind === 'person' ? ' · only the date is saved' : '')
+          : p.lastDone ? 'Last done ' + longDay(p.lastDone) : p.everyDays ? GS.home.frequencyLabel(p.everyDays) : 'On the usual schedule'));
+      } else if (p.type === 'home.item.done') {
+        card.appendChild(el('p', 'gs-genie-card-title', p.title + (p.assetName ? ' · ' + p.assetName : '')));
+        card.appendChild(el('p', 'gs-genie-card-meta', p.renewal ? 'Renewed today; the next date is set' : 'Done today; the next one is scheduled'));
+      } else if (p.type === 'vendor.add') {
+        card.appendChild(el('p', 'gs-genie-card-title', p.name + (p.trade ? ' · ' + p.trade : '')));
+        card.appendChild(el('p', 'gs-genie-card-meta', [p.kind === 'staff' ? 'Staff' : 'Vendor', p.company, p.phone, p.email].filter(Boolean).join(' · ')));
       } else if (p.type === 'draft') {
         if (p.to) card.appendChild(el('p', 'gs-genie-card-meta', 'To: ' + p.to));
         if (p.subject) card.appendChild(el('p', 'gs-genie-card-title', p.subject));

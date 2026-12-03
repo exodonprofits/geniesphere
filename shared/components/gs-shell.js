@@ -24,6 +24,7 @@
     ['ai', '/core/ai/ai-gateway.js'],
     ['tasks', '/core/tasks/tasks.js'],
     ['grocery', '/modules/grocery/grocery-api.js'],
+    ['home', '/modules/home/home-api.js'],
     ['genie', '/core/genie/genie.js'],
     ['genieChat', '/core/genie/genie-chat.js']
   ];

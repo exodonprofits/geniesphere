@@ -1267,6 +1267,63 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   assert.strictEqual(await page.$('#inbox-list > li.gs-inbox-mission'), null, 'a finished mission leaves the dashboard');
   step('Insurance mission: start from the inbox, packet (numbers refused), AI and template requests opened in own Mail, follow-up after 3 days, quotes compared per year, finish moves both renewals; fits a phone');
 
+  // Genie Home actions (ADR-044): add a vehicle and its renewal, a passport by date, a vendor, mark upkeep done.
+  await page.goto(BASE + '/modules/home/index.html');
+  await page.waitForSelector('#assets');
+  const homeIds = await page.evaluate(() => { const d = window.__fakeDb.load();
+    return { lan: d.household_assets.find(a => a.kind === 'person' && a.name === 'Lan').id, filter: d.home_maintenance_items.find(i => i.id === 'i-agent') }; });
+  await page.click('.gs-genie-fab');
+  await page.waitForSelector('.gs-genie-sheet:not([hidden]) .gs-genie-send:not([disabled])');
+  await page.evaluate((lan) => { window.GenieSphere.ai.request = async () => ({ ok: true, usage: { today: 3, limit: 30 }, result: { reply: 'Tap Approve on each.', proposals: [
+    { type: 'home.item.add', assetId: null, assetName: 'Genie Van', assetKind: 'vehicle', key: 'registration', title: 'Registration / plate sticker', everyDays: null, renewal: true, expires: '2027-03-31', lastDone: null },
+    { type: 'home.asset.add', kind: 'vehicle', name: 'Genie Van', description: '2023 Ford Transit', business: true },
+    { type: 'home.item.add', assetId: lan, assetName: 'Lan', assetKind: 'person', key: 'passport', title: 'Passport', everyDays: null, renewal: true, expires: '2031-04-02', lastDone: null },
+    { type: 'vendor.add', kind: 'vendor', name: 'Joe Ruiz', trade: 'Plumber', company: null, phone: '(630) 555-0142', email: null },
+    { type: 'home.item.done', itemId: 'i-agent', title: 'Furnace filter', assetName: null, renewal: false }
+  ] } }); }, homeIds.lan);
+  await page.fill('.gs-genie-sheet .gs-genie-input', 'new van, plates expire end of March; Lan’s passport expires April 2, 2031; add Joe Ruiz plumber 630-555-0142; furnace filter done');
+  await page.press('.gs-genie-sheet .gs-genie-input', 'Enter');
+  const gcard = (n) => '.gs-genie-sheet .gs-genie-card:nth-of-type(' + n + ')';
+  await page.waitForSelector('.gs-genie-sheet .gs-genie-card-vendor-add');
+  assert.strictEqual(await page.$$eval('.gs-genie-sheet .gs-genie-card', cs => cs.length), 5);
+  assert.match(await page.textContent('.gs-genie-sheet .gs-genie-card-home-item-add'), /Registration \/ plate sticker · Genie VanExpires Mar 31, 2027/);
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_assets.some(a => a.name === 'Genie Van')), false, 'nothing saved before Approve');
+  // The renewal for a vehicle not yet added asks for the vehicle first.
+  const regCard = '.gs-genie-sheet .gs-genie-card-home-item-add >> nth=0';
+  await page.click(regCard + ' >> button:has-text("Approve")');
+  await page.waitForFunction(() => /Approve “Genie Van” above first/.test(document.querySelector('.gs-genie-sheet .gs-genie-card-home-item-add .gs-genie-card-note').textContent));
+  await page.click('.gs-genie-sheet .gs-genie-card-home-asset-add button:has-text("Approve")');
+  await page.waitForSelector('.gs-genie-sheet .gs-genie-card-home-asset-add.gs-genie-card-done');
+  await page.waitForFunction(() => /Genie Van/.test(document.querySelector('#assets').textContent));
+  await page.click(regCard + ' >> button:has-text("Approve")');
+  await page.waitForSelector('.gs-genie-sheet .gs-genie-card-home-item-add.gs-genie-card-done');
+  await page.click('.gs-genie-sheet .gs-genie-card-home-item-add:not(.gs-genie-card-done) button:has-text("Approve")');
+  await page.waitForFunction(() => document.querySelectorAll('.gs-genie-sheet .gs-genie-card-home-item-add.gs-genie-card-done').length === 2);
+  await page.click('.gs-genie-sheet .gs-genie-card-vendor-add button:has-text("Approve")');
+  await page.click('.gs-genie-sheet .gs-genie-card-home-item-done button:has-text("Approve")');
+  await page.waitForSelector('.gs-genie-sheet .gs-genie-card-home-item-done.gs-genie-card-done');
+  await page.waitForSelector('.gs-genie-sheet .gs-genie-card-vendor-add.gs-genie-card-done');
+  const g = await page.evaluate(() => { const d = window.__fakeDb.load(); const van = d.household_assets.find(a => a.name === 'Genie Van');
+    return { van, reg: d.home_maintenance_items.find(i => i.asset_id === van.id), pass: d.home_maintenance_items.filter(i => i.title === 'Passport' && i.next_due === '2031-04-02'),
+      joe: d.household_vendors.find(v => v.name === 'Joe Ruiz'), filter: d.home_maintenance_items.find(i => i.id === 'i-agent') }; });
+  assert.ok(g.van.kind === 'vehicle' && g.van.usage === 'business' && g.van.description === '2023 Ford Transit');
+  assert.ok(g.reg.is_renewal && g.reg.next_due === '2027-03-31' && g.reg.template_key === 'registration', 'renewal from the catalog, by its expiry');
+  assert.ok(g.pass.length === 1 && g.pass[0].term_from_renewal && g.pass[0].lead_days === 270, 'passport by date, flagged 9 months ahead');
+  assert.ok(g.joe && g.joe.trade === 'Plumber' && g.joe.phone === '(630) 555-0142');
+  assert.notStrictEqual(g.filter.next_due, homeIds.filter.next_due, 'marked done: next one scheduled');
+  assert.match(await page.textContent('#assets'), /Passport/);
+  assert.deepStrictEqual(await page.$$eval('.gs-genie-sheet .gs-genie-card-home-item-add .gs-genie-card-kind', ks => ks.map(k => k.textContent)), ['Renewal', 'Document']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(OUT, 'genie-home-phone.png') });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.click('.gs-genie-sheet .gs-genie-card-vendor-add button:has-text("Undo")');
+  await page.waitForFunction(() => window.__fakeDb.load().household_vendors.find(v => v.name === 'Joe Ruiz').active === false);
+  await page.click('.gs-genie-sheet .gs-genie-card-home-item-done button:has-text("Undo")');
+  await page.waitForFunction((d) => window.__fakeDb.load().home_maintenance_items.find(i => i.id === 'i-agent').next_due === d, homeIds.filter.next_due);
+  await page.keyboard.press('Escape');
+  step('Genie Home actions: vehicle then its renewal (order enforced), passport by date, vendor, mark done; Home refreshes; Undo');
+
   // 9. Sign out from the shell
   await page.click('.gs-account-btn');
   await page.click('#gs-account-menu button:has-text("Sign out")');
