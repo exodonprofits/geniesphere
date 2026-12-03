@@ -68,7 +68,7 @@
   var VENDOR_COLS = 'id, kind, name, trade, company, phone, email, notes, created_at';
   var TRADES = ['Plumber', 'Electrician', 'HVAC', 'Handyman', 'Landscaper', 'Lawn care', 'Snow removal', 'Pool & spa', 'Pest control',
     'Roofer', 'Gutters', 'Cleaning service', 'Window cleaning', 'Painter', 'Appliance repair', 'Garage door', 'Security system',
-    'Locksmith', 'Septic', 'Tree service', 'Mechanic', 'Car detailing', 'Housekeeper', 'Nanny', 'House manager', 'Chef', 'Driver'];
+    'Locksmith', 'Septic', 'Tree service', 'Mechanic', 'Car detailing', 'Insurance agent', 'Housekeeper', 'Nanny', 'House manager', 'Chef', 'Driver'];
   // Mirrors 0020's household_vendors_notes_no_codes check (never-store list).
   var CODE_RE = /(code|pin|passcode|password|combo|combination)[^0-9a-z]{0,4}[0-9]{3,}/i;
   function clean(v, max) { var t = String(v == null ? '' : v).trim().slice(0, max); return t || null; }

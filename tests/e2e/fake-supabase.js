@@ -4,7 +4,7 @@
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(KEY));
-      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets', 'household_vendors', 'household_activity', 'household_stores', 'household_member_prefs', 'item_store_memory', 'household_routines', 'household_suggestions'].concat(BENEFIT_TABLES).forEach(function (t) { s[t] = s[t] || []; }); seedCatalog(s); return s; }
+      if (s) { ['household_meal_plans', 'household_nutrition_prefs', 'gs_ai_usage', 'household_invites', 'home_maintenance_items', 'household_notifications', 'notification_prefs', 'household_assets', 'household_vendors', 'household_activity', 'household_stores', 'household_member_prefs', 'item_store_memory', 'household_routines', 'household_suggestions', 'household_missions'].concat(BENEFIT_TABLES).forEach(function (t) { s[t] = s[t] || []; }); seedCatalog(s); return s; }
     } catch (e) {}
     return {
       session: null,
@@ -18,7 +18,7 @@
         { id: 't2', household_id: 'h1', title: 'Old done task', status: 'done', completed_at: '2026-10-01T00:00:00Z', due_at: null }
       ],
       shopping_lists: [], shopping_items: [],
-      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], household_vendors: [], household_activity: [], household_stores: [], household_member_prefs: [], item_store_memory: [], household_routines: [], household_suggestions: [], seq: 0,
+      household_meal_plans: [], household_nutrition_prefs: [], gs_ai_usage: [], household_invites: [], home_maintenance_items: [], household_notifications: [], notification_prefs: [], household_assets: [], household_vendors: [], household_activity: [], household_stores: [], household_member_prefs: [], item_store_memory: [], household_routines: [], household_suggestions: [], household_missions: [], seq: 0,
       benefits_card_catalog: [], benefits_catalog_versions: [], benefits_user_cards: [], benefits_card_benefits: [], benefits_enrollments: [], benefits_periods: [], benefits_usage: []
     };
   }
@@ -203,6 +203,7 @@
   }
   Query.prototype.select = function (cols, opts) { if (this.op === 'select') { this.cols = cols || '*'; this.head = !!(opts && opts.head); } else this.ret = true; return this; };
   Query.prototype.eq = function (c, v) { this.filters.push(function (r) { return r[c] === v; }); return this; };
+  Query.prototype.in = function (c, vs) { this.filters.push(function (r) { return vs.indexOf(r[c]) !== -1; }); return this; };
   Query.prototype.lt = function (c, v) { this.filters.push(function (r) { return r[c] < v; }); return this; };
   Query.prototype.gte = function (c, v) { this.filters.push(function (r) { return r[c] >= v; }); return this; };
   Query.prototype.is = function (c, v) { this.filters.push(function (r) { return (r[c] === undefined ? null : r[c]) === v; }); return this; };
@@ -255,6 +256,8 @@
       if (self.t === 'household_activity') return adults.indexOf(r.household_id) !== -1;
       // Suggestions (0025): owners and adults only.
       if (self.t === 'household_suggestions') return r.for_user_id ? r.for_user_id === uid : adults.indexOf(r.household_id) !== -1;
+      // Missions (0029): owners and adults only.
+      if (self.t === 'household_missions') return adults.indexOf(r.household_id) !== -1;
       // Benefits: catalog readable by everyone signed in; the rest owner-only (ADR-027).
       if (self.t === 'benefits_card_catalog' || self.t === 'benefits_catalog_versions') return true;
       if (self.t.indexOf('benefits_') === 0) return r.owner_user_id === uid;
@@ -316,6 +319,13 @@
       var changed = rows.filter(match);
       if (this.t === 'household_activity') return { data: null, error: { message: 'permission denied for table household_activity', code: '42501' } };
       if (this.t === 'household_routines') changed = changed.filter(function (r) { return adults.indexOf(r.household_id) !== -1; });
+      // 0029: data only, and only while the mission is active.
+      if (this.t === 'household_missions') {
+        if (Object.keys(this.payload).some(function (k) { return k !== 'data' && k !== 'updated_at'; })) return { data: null, error: { message: 'permission denied for table household_missions', code: '42501' } };
+        if (/[0-9]{9,}/.test(JSON.stringify(this.payload.data || {}).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')))
+          return { data: null, error: { message: 'new row for relation "household_missions" violates check constraint "household_missions_data_numbers"', code: '23514' } };
+        changed = changed.filter(function (r) { return r.status === 'active'; });
+      }
       // 0020 guard: only owners and adults remove a vendor.
       if (this.t === 'household_vendors' && 'active' in this.payload && changed.some(function (r) { return adults.indexOf(r.household_id) === -1; }))
         return { data: null, error: { message: 'Only an adult in the household can remove a vendor.', code: '42501' } };
@@ -471,6 +481,38 @@
             if (sg.status !== 'pending') return { data: false, error: null };
             if (args.p_decision === 'snoozed') { sg.snoozed_until = new Date(Date.now() + 2 * 864e5).toISOString(); save(db); return { data: true, error: null }; }
             sg.status = args.p_decision; sg.decided_by = uid; sg.decided_at = new Date().toISOString(); save(db);
+            return { data: true, error: null };
+          }
+          // 0029 missions, simplified: start from a suggestion, finish, stop.
+          if (name === 'gs_mission_start') {
+            var ss = db.household_suggestions.find(function (x) { return x.id === args.p_suggestion; });
+            if (!ss || ss.kind !== 'insurance.start_mission' || !adult(ss.household_id)) return denied;
+            var pl = ss.payload || {};
+            var mm = db.household_missions.find(function (x) { return x.household_id === ss.household_id && x.due_date === pl.due; });
+            if (!mm) {
+              mm = { id: '00000000-0000-4000-8000-' + String(++db.seq).padStart(12, '0'), household_id: ss.household_id, kind: 'insurance.auto_renewal', due_date: pl.due, item_ids: pl.itemIds || [],
+                status: 'active', data: { vehicles: pl.vehicles || [], packet: {}, requests: [] }, created_by: uid, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+              db.household_missions.push(mm);
+            }
+            if (ss.status === 'pending') { ss.status = 'approved'; ss.decided_by = uid; ss.decided_at = new Date().toISOString(); }
+            save(db);
+            return { data: mm.id, error: null };
+          }
+          if (name === 'gs_mission_close' || name === 'gs_mission_cancel') {
+            var mc = db.household_missions.find(function (x) { return x.id === args.p_id; });
+            if (!mc || !adult(mc.household_id)) return { data: null, error: { message: 'Only an adult in the household can change this mission.', code: '42501' } };
+            if (mc.status !== 'active') return { data: false, error: null };
+            if (name === 'gs_mission_cancel') { mc.status = 'cancelled'; mc.closed_at = new Date().toISOString(); save(db); return { data: true, error: null }; }
+            var ch = args.p_choice || {}, term = ch.termDays;
+            if ((term !== 182 && term !== 365) || !String(ch.insurer || '').trim()) return { data: null, error: { message: 'Pick a 6- or 12-month term and an insurer.', code: '22023' } };
+            var today = isoDay(new Date()), next = plusDays(mc.due_date, term);
+            while (next <= today) next = plusDays(next, term);
+            db.home_maintenance_items.forEach(function (i) {
+              if (mc.item_ids.indexOf(i.id) !== -1 && i.next_due === mc.due_date) { i.every_days = term; i.next_due = next; i.last_done = today; }
+            });
+            mc.status = 'done'; mc.closed_at = new Date().toISOString();
+            mc.data = Object.assign({}, mc.data, { decision: { insurer: String(ch.insurer).trim(), termDays: term, kept: !!ch.kept, premiumCents: ch.premiumCents == null ? null : ch.premiumCents, decidedBy: uid, nextRenewal: next } });
+            save(db);
             return { data: true, error: null };
           }
           return { data: null, error: { message: 'Unknown function ' + name } };

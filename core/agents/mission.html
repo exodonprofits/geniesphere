@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Mission · GenieSphere</title>
+  <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261203c" />
+</head>
+<body data-gs-shell="dashboard">
+  <main class="gs-shell gs-mission">
+    <header class="gs-page-header">
+      <div>
+        <p class="gs-eyebrow"><span data-gs-icon="shield"></span>Insurance Genie · Mission</p>
+        <h1 class="gs-title">Car insurance <em>renewal</em></h1>
+        <p id="mission-label" class="gs-subtitle" data-gs-loading="Couldn’t load this mission">Loading…</p>
+      </div>
+    </header>
+    <ol id="steps" class="gs-mission-steps" aria-label="Mission steps" hidden></ol>
+    <p id="status" class="gs-status" role="status"></p>
+
+    <!-- 1. Quote packet: what every agent needs, minus the numbers we never store. -->
+    <section id="packet-panel" class="gs-panel" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="list"></span>
+          <div>
+            <h2 class="gs-panel-title">1 · Quote packet</h2>
+            <p class="gs-panel-sub">What agents need for a quote. License numbers, VINs and policy numbers stay out; agents ask for those on a call.</p>
+          </div>
+        </div>
+      </div>
+      <form id="packet-form" class="gs-panel-body gs-mission-form" novalidate>
+        <div class="gs-mission-wide">
+          <p class="gs-label">Vehicles</p>
+          <p id="p-vehicles" class="gs-hint"></p>
+        </div>
+        <fieldset class="gs-mission-wide gs-mission-fieldset">
+          <legend class="gs-label">Drivers</legend>
+          <div id="p-drivers" class="gs-chips"></div>
+        </fieldset>
+        <label class="gs-label">Current insurer
+          <input id="p-insurer" class="gs-input" type="text" maxlength="80" placeholder="e.g. State Farm" autocomplete="off" />
+        </label>
+        <label class="gs-label">Current premium
+          <input id="p-premium" class="gs-input" type="text" inputmode="decimal" maxlength="12" placeholder="e.g. 1,840" autocomplete="off" />
+        </label>
+        <label class="gs-label">Term
+          <select id="p-term" class="gs-input"></select>
+        </label>
+        <label class="gs-label gs-mission-wide">Coverage you want
+          <input id="p-coverage" class="gs-input" type="text" maxlength="200" placeholder="e.g. Same as now: 250/500 liability, $500 deductible" autocomplete="off" />
+        </label>
+        <label class="gs-label gs-mission-wide">Anything else agents should know <span class="gs-label-hint">(optional)</span>
+          <textarea id="p-notes" class="gs-input gs-textarea" maxlength="400" placeholder="e.g. Teen driver added in March. Bundle with home insurance if it saves money."></textarea>
+        </label>
+        <div class="gs-mission-wide gs-row">
+          <button id="p-save" class="gs-btn gs-btn-primary" type="submit">Save packet</button>
+          <span id="p-saved" class="gs-hint"></span>
+        </div>
+      </form>
+    </section>
+
+    <!-- 2. Agents: drafts the user sends from their own Mail. -->
+    <section id="agents-panel" class="gs-panel" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="user"></span>
+          <div>
+            <h2 class="gs-panel-title">2 · Ask up to 3 agents</h2>
+            <p class="gs-panel-sub">Genie writes each request. You read it, then send it from your own Mail. GenieSphere never emails anyone for you.</p>
+          </div>
+        </div>
+      </div>
+      <div class="gs-panel-body">
+        <ul id="requests" class="gs-mission-requests"></ul>
+        <div id="agent-add" class="gs-row gs-mission-add"></div>
+        <p id="agent-empty" class="gs-empty" hidden></p>
+      </div>
+    </section>
+
+    <!-- 3. Compare quotes. -->
+    <section id="compare-panel" class="gs-panel" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="card"></span>
+          <div>
+            <h2 class="gs-panel-title">3 · Compare</h2>
+            <p class="gs-panel-sub">Per year, so 6- and 12-month quotes line up.</p>
+          </div>
+        </div>
+      </div>
+      <div class="gs-panel-body">
+        <p id="compare-empty" class="gs-empty">Add the quotes agents send you in step 2, and they line up here.</p>
+        <ul id="compare" class="gs-list gs-mission-compare"></ul>
+      </div>
+    </section>
+
+    <!-- 4. Decide: moves the renewal date on. -->
+    <section id="decide-panel" class="gs-panel" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="shield"></span>
+          <div>
+            <h2 class="gs-panel-title">4 · Decide</h2>
+            <p class="gs-panel-sub">Pick what you’re going with. Genie moves the renewal date on and reminds you next time.</p>
+          </div>
+        </div>
+      </div>
+      <form id="decide-form" class="gs-panel-body" novalidate>
+        <fieldset class="gs-mission-fieldset">
+          <legend class="gs-sr-only">Your choice</legend>
+          <div id="choices" class="gs-mission-choices"></div>
+        </fieldset>
+        <div class="gs-row gs-mission-decide-actions">
+          <button id="finish" class="gs-btn gs-btn-primary" type="submit">Finish mission</button>
+          <button id="stop" class="gs-link-btn" type="button">Stop this mission</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Finished or stopped -->
+    <section id="done-panel" class="gs-panel" hidden>
+      <div class="gs-panel-body gs-stack">
+        <h2 id="done-title" class="gs-panel-title"></h2>
+        <p id="done-text" class="gs-subtitle"></p>
+        <div class="gs-row"><a class="gs-btn gs-btn-primary" href="/core/dashboard/index.html">Back to dashboard</a></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/shared/vendor/supabase.min.js"></script>
+  <script src="/shared/js/app-config.js?v=20261203c"></script>
+  <script src="/shared/js/gs-client.js?v=20261203c"></script>
+  <script src="/shared/js/gs-auth.js?v=20261203c"></script>
+  <script src="/shared/components/gs-shell.js?v=20261203c"></script>
+  <script src="/core/household/household.js?v=20261203c"></script>
+  <script src="/core/ai/ai-gateway.js?v=20261203c"></script>
+  <script src="/core/agents/missions.js?v=20261203c"></script>
+  <script>
+    (function () {
+      var GS = window.GenieSphere;
+      var M = GS.missions;
+      var state = { ctx: null, mission: null, vehicles: [], drivers: [], adultDrivers: [], agents: [], sender: '', drafts: {}, quoteOpen: {}, choice: null, busy: false };
+
+      function $(id) { return document.getElementById(id); }
+      function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text != null) node.textContent = text;
+        return node;
+      }
+      function show(message, isError) {
+        $('status').textContent = (isError ? GS.friendlyError(message) : message) || '';
+        $('status').classList.toggle('gs-error', !!isError);
+      }
+      function data() { return JSON.parse(JSON.stringify(state.mission.data || {})); }
+      function shortDay(iso) { return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+      function termLabel(days) { return days === 365 ? '12 months' : days === 182 ? '6 months' : ''; }
+      function vehicleNames() {
+        return state.vehicles.map(function (v) {
+          return (v.description || v.name) + (v.usage === 'business' ? ' (business use)' : '');
+        });
+      }
+      function agentById(id) { return state.agents.find(function (a) { return a.id === id; }); }
+
+      async function save(d, message) {
+        if (state.busy) return false;
+        state.busy = true;
+        try {
+          state.mission = await M.save(state.mission, d);
+          if (message) show(message);
+          render();
+          return true;
+        } catch (err) { show(err.message, true); return false; }
+        finally { state.busy = false; }
+      }
+
+      // ── Steps ──
+      function renderSteps() {
+        var p = M.progress(state.mission);
+        var ol = $('steps');
+        ol.textContent = '';
+        ['Packet', 'Agents', 'Compare', 'Decide'].forEach(function (name, i) {
+          var li = el('li', i + 1 < p.step ? 'is-done' : i + 1 === p.step ? 'is-current' : '', name);
+          if (i + 1 === p.step) li.setAttribute('aria-current', 'step');
+          ol.appendChild(li);
+        });
+        ol.hidden = false;
+      }
+
+      // ── 1. Packet ──
+      function renderPacket() {
+        var p = data().packet || {};
+        $('p-vehicles').textContent = vehicleNames().join(', ') || 'The cars on this renewal';
+        var box = $('p-drivers');
+        box.textContent = '';
+        var chosen = p.drivers || state.adultDrivers;
+        state.drivers.concat((p.drivers || []).filter(function (n) { return state.drivers.indexOf(n) < 0; })).forEach(function (name) {
+          var label = el('label', 'gs-chip');
+          var input = el('input');
+          input.type = 'checkbox';
+          input.value = name;
+          input.checked = chosen.indexOf(name) >= 0;
+          label.appendChild(input);
+          label.appendChild(el('span', null, name));
+          box.appendChild(label);
+        });
+        if (!box.children.length) box.appendChild(el('p', 'gs-hint', 'Add people in Settings or Home, or list drivers in the notes.'));
+        if (!$('p-term').options.length) M.TERMS.forEach(function (t) { $('p-term').appendChild(new Option(t[1], String(t[0]))); });
+        $('p-insurer').value = p.insurer || '';
+        $('p-premium').value = p.premiumCents != null ? M.formatMoney(p.premiumCents).replace('$', '') : '';
+        $('p-term').value = String(p.termDays || 182);
+        $('p-coverage').value = p.coverage || '';
+        $('p-notes').value = p.notes || '';
+        $('p-saved').textContent = p.savedAt ? 'Saved ' + shortDay(p.savedAt) : '';
+        $('p-save').textContent = p.savedAt ? 'Update packet' : 'Save packet';
+      }
+
+      $('packet-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var insurer = $('p-insurer').value.trim();
+        var coverage = $('p-coverage').value.trim();
+        var notes = $('p-notes').value.trim();
+        var premiumText = $('p-premium').value.trim();
+        var premium = premiumText ? M.parseMoney(premiumText) : null;
+        var bad = M.checkText(insurer) || M.checkText(coverage) || M.checkText(notes);
+        if (bad) { show(bad, true); return; }
+        if (premiumText && premium == null) { show('Enter the premium as an amount, e.g. 1,840.', true); $('p-premium').focus(); return; }
+        var d = data();
+        d.packet = {
+          insurer: insurer, premiumCents: premium, termDays: parseInt($('p-term').value, 10),
+          coverage: coverage, notes: notes,
+          drivers: Array.prototype.map.call($('p-drivers').querySelectorAll('input:checked'), function (i) { return i.value; }),
+          savedAt: new Date().toISOString()
+        };
+        $('p-save').disabled = true;
+        if (await save(d, 'Packet saved. Next, pick the agents to ask.')) $('agents-panel').scrollIntoView({ block: 'start', behavior: 'smooth' });
+        $('p-save').disabled = false;
+      });
+
+      // ── 2. Agents ──
+      function draftBox(r, vendor, kind) {
+        var key = r.vendorId;
+        var wrap = el('div', 'gs-mission-draft');
+        var d = state.drafts[key];
+        var subject = el('input', 'gs-input');
+        subject.type = 'text';
+        subject.maxLength = 200;
+        subject.value = d.subject;
+        subject.setAttribute('aria-label', 'Subject for ' + r.name);
+        var body = el('textarea', 'gs-input gs-textarea gs-inbox-text');
+        body.value = d.body;
+        body.setAttribute('aria-label', 'Message to ' + r.name);
+        subject.addEventListener('input', function () { d.subject = subject.value; mail.href = M.mailtoHref(vendor.email, d.subject, d.body); });
+        body.addEventListener('input', function () { d.body = body.value; mail.href = M.mailtoHref(vendor.email, d.subject, d.body); });
+        var note = el('p', 'gs-inbox-note', d.ai ? 'Written by Genie. Read it before you send.' : 'Read it and change anything before you send.');
+        var actions = el('div', 'gs-row gs-inbox-actions');
+        var mail = el('a', 'gs-btn gs-btn-primary', 'Open in Mail');
+        mail.href = M.mailtoHref(vendor.email, d.subject, d.body);
+        mail.addEventListener('click', function () {
+          // The draft opens in the user's own Mail; we only note that it went.
+          var next = data();
+          var req = (next.requests || []).find(function (x) { return x.vendorId === key; });
+          if (!req) return;
+          if (kind === 'follow') req.followedUpAt = new Date().toISOString(); else req.sentAt = new Date().toISOString();
+          delete state.drafts[key];
+          setTimeout(function () { save(next, kind === 'follow' ? 'Follow-up opened in Mail for ' + r.name + '.' : 'Opened in Mail. Send it from there, then add the quote when ' + r.name + ' replies.'); }, 0);
+        });
+        var copy = el('button', 'gs-btn', 'Copy');
+        copy.type = 'button';
+        copy.addEventListener('click', function () {
+          var text = 'Subject: ' + d.subject + '\n\n' + d.body;
+          Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(text))
+            .then(function () { show('Copied. Paste it into your mail app.'); })
+            .catch(function () { show('Couldn’t copy. Select the text and copy it instead.', true); });
+        });
+        var cancel = el('button', 'gs-link-btn', 'Cancel');
+        cancel.type = 'button';
+        cancel.addEventListener('click', function () { delete state.drafts[key]; render(); });
+        actions.appendChild(mail);
+        actions.appendChild(copy);
+        actions.appendChild(cancel);
+        wrap.appendChild(subject);
+        wrap.appendChild(body);
+        wrap.appendChild(note);
+        wrap.appendChild(actions);
+        return wrap;
+      }
+
+      function quoteForm(r) {
+        var form = el('form', 'gs-mission-quote');
+        form.noValidate = true;
+        var q = r.quote || {};
+        function field(label, input) { var l = el('label', 'gs-label', label); l.appendChild(input); form.appendChild(l); return input; }
+        var insurer = el('input', 'gs-input'); insurer.type = 'text'; insurer.maxLength = 80; insurer.placeholder = 'e.g. Chubb'; insurer.value = q.insurer || '';
+        var premium = el('input', 'gs-input'); premium.type = 'text'; premium.inputMode = 'decimal'; premium.maxLength = 12; premium.placeholder = 'e.g. 1,620';
+        premium.value = q.premiumCents != null ? M.formatMoney(q.premiumCents).replace('$', '') : '';
+        var term = el('select', 'gs-input');
+        M.TERMS.forEach(function (t) { term.appendChild(new Option(t[1], String(t[0]))); });
+        term.value = String(q.termDays || ((data().packet || {}).termDays) || 182);
+        var notes = el('input', 'gs-input'); notes.type = 'text'; notes.maxLength = 200; notes.placeholder = 'e.g. Same coverage, $1,000 deductible'; notes.value = q.notes || '';
+        field('Insurer', insurer);
+        field('Premium', premium);
+        field('Term', term);
+        field('Notes (optional)', notes).parentNode.classList.add('gs-mission-wide');
+        var actions = el('div', 'gs-row gs-mission-wide');
+        var ok = el('button', 'gs-btn gs-btn-primary gs-btn-sm', r.quote ? 'Update quote' : 'Save quote');
+        ok.type = 'submit';
+        var cancel = el('button', 'gs-link-btn', 'Cancel');
+        cancel.type = 'button';
+        cancel.addEventListener('click', function () { delete state.quoteOpen[r.vendorId]; render(); });
+        actions.appendChild(ok);
+        actions.appendChild(cancel);
+        form.appendChild(actions);
+        form.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          var cents = M.parseMoney(premium.value);
+          var bad = M.checkText(insurer.value) || M.checkText(notes.value);
+          if (bad) { show(bad, true); return; }
+          if (!insurer.value.trim()) { show('Which insurer is the quote from?', true); insurer.focus(); return; }
+          if (cents == null || cents === 0) { show('Enter the premium as an amount, e.g. 1,620.', true); premium.focus(); return; }
+          var d = data();
+          var req = d.requests.find(function (x) { return x.vendorId === r.vendorId; });
+          req.quote = { insurer: insurer.value.trim(), premiumCents: cents, termDays: parseInt(term.value, 10), notes: notes.value.trim(), at: new Date().toISOString() };
+          delete state.quoteOpen[r.vendorId];
+          ok.disabled = true;
+          await save(d, 'Quote from ' + r.name + ' saved.');
+          ok.disabled = false;
+        });
+        return form;
+      }
+
+      function requestRow(r) {
+        var vendor = agentById(r.vendorId) || { id: r.vendorId, name: r.name, email: '' };
+        var li = el('li', 'gs-mission-request');
+        var head = el('div', 'gs-spread');
+        var who = el('div', 'gs-grow');
+        who.appendChild(el('p', 'gs-item-title', r.name));
+        var meta = [vendor.company || vendor.trade || '', vendor.email || 'No email saved'].filter(Boolean).join(' · ');
+        who.appendChild(el('p', 'gs-item-detail', meta));
+        head.appendChild(who);
+        var pill;
+        if (r.quote) pill = el('span', 'gs-pill ok', 'Quote in');
+        else if (M.needsFollowUp(r)) pill = el('span', 'gs-pill warn', 'Follow up');
+        else if (r.followedUpAt) pill = el('span', 'gs-pill', 'Followed up ' + shortDay(r.followedUpAt));
+        else if (r.sentAt) pill = el('span', 'gs-pill accent', 'Sent ' + shortDay(r.sentAt));
+        else pill = el('span', 'gs-pill', 'Not sent');
+        head.appendChild(pill);
+        li.appendChild(head);
+
+        if (r.quote && !state.quoteOpen[r.vendorId]) {
+          li.appendChild(el('p', 'gs-hint', r.quote.insurer + ' · ' + M.formatMoney(r.quote.premiumCents) + ' for ' + termLabel(r.quote.termDays) +
+            (r.quote.notes ? ' · ' + r.quote.notes : '')));
+        }
+
+        var draft = state.drafts[r.vendorId];
+        if (draft) { li.appendChild(draftBox(r, vendor, draft.kind)); return li; }
+        if (state.quoteOpen[r.vendorId]) { li.appendChild(quoteForm(r)); return li; }
+
+        var actions = el('div', 'gs-row gs-inbox-actions');
+        function btn(text, primary, fn) {
+          var b = el('button', 'gs-btn gs-btn-sm' + (primary ? ' gs-btn-primary' : ''), text);
+          b.type = 'button';
+          b.addEventListener('click', fn);
+          actions.appendChild(b);
+          return b;
+        }
+        if (!vendor.email) {
+          li.appendChild(el('p', 'gs-hint', 'Add an email for ' + r.name + ' in Home → Vendors to write to them.'));
+        } else if (!r.sentAt) {
+          var write = btn('Write request', true, async function () {
+            write.disabled = true;
+            write.textContent = 'Writing…';
+            var out = await M.draft(state.mission, vendor, { vehicles: vehicleNames(), sender: state.sender });
+            state.drafts[r.vendorId] = { subject: out.subject, body: out.body, ai: out.ai, kind: 'request' };
+            render();
+          });
+        } else if (!r.quote && !r.followedUpAt) {
+          btn('Write follow-up', M.needsFollowUp(r), function () {
+            var t = M.followUpTemplate({ vendorName: r.name, due: state.mission.due_date, sender: state.sender });
+            state.drafts[r.vendorId] = { subject: t.subject, body: t.body, ai: false, kind: 'follow' };
+            render();
+          });
+        }
+        if (r.sentAt) btn(r.quote ? 'Edit quote' : 'Add quote', !r.quote && !M.needsFollowUp(r), function () { state.quoteOpen[r.vendorId] = true; render(); });
+        if (!r.sentAt) {
+          var remove = el('button', 'gs-link-btn', 'Remove');
+          remove.type = 'button';
+          remove.addEventListener('click', function () {
+            var d = data();
+            d.requests = d.requests.filter(function (x) { return x.vendorId !== r.vendorId; });
+            save(d, r.name + ' removed.');
+          });
+          actions.appendChild(remove);
+        }
+        li.appendChild(actions);
+        return li;
+      }
+
+      function renderAgents() {
+        var d = data();
+        var reqs = d.requests || [];
+        var list = $('requests');
+        list.textContent = '';
+        reqs.forEach(function (r) { list.appendChild(requestRow(r)); });
+
+        var add = $('agent-add');
+        add.textContent = '';
+        var free = state.agents.filter(function (a) { return !reqs.some(function (r) { return r.vendorId === a.id; }); });
+        var empty = $('agent-empty');
+        empty.textContent = '';
+        empty.hidden = true;
+        if (!state.agents.length) {
+          empty.hidden = false;
+          empty.appendChild(document.createTextNode('No insurance agents with an email yet. '));
+          var link = el('a', null, 'Add one in Home → Vendors');
+          link.href = '/modules/home/index.html#vendor-panel';
+          empty.appendChild(link);
+          empty.appendChild(document.createTextNode(' (trade “Insurance agent”), then come back.'));
+          return;
+        }
+        if (reqs.length >= M.MAX_AGENTS || !free.length) return;
+        var select = el('select', 'gs-input gs-grow');
+        select.setAttribute('aria-label', 'Agent to ask');
+        free.forEach(function (a) { select.appendChild(new Option(a.name + (a.trade ? ' · ' + a.trade : ''), a.id)); });
+        var b = el('button', 'gs-btn', reqs.length ? 'Add another agent' : 'Add agent');
+        b.type = 'button';
+        b.addEventListener('click', function () {
+          var a = agentById(select.value);
+          if (!a) return;
+          var next = data();
+          next.requests = (next.requests || []).concat([{ vendorId: a.id, name: a.name }]);
+          save(next, a.name + ' added. Write the request when you’re ready.');
+        });
+        add.appendChild(select);
+        add.appendChild(b);
+      }
+
+      // ── 3. Compare ──
+      function renderCompare() {
+        var d = data();
+        var c = M.compare(d.packet, d.requests);
+        var list = $('compare');
+        list.textContent = '';
+        $('compare-empty').hidden = !!c.rows.length;
+        if (!c.rows.length) return;
+        if (c.current != null) {
+          var cur = el('li', 'gs-mission-compare-row is-current');
+          var main = el('div', 'gs-grow');
+          main.appendChild(el('p', 'gs-item-title', 'Now: ' + ((d.packet || {}).insurer || 'current policy')));
+          main.appendChild(el('p', 'gs-item-detail', M.formatMoney(d.packet.premiumCents) + ' for ' + termLabel(d.packet.termDays)));
+          cur.appendChild(main);
+          cur.appendChild(el('span', 'gs-mission-amount', M.formatMoney(c.current) + '/yr'));
+          list.appendChild(cur);
+        }
+        c.rows.forEach(function (row) {
+          var li = el('li', 'gs-mission-compare-row');
+          var main = el('div', 'gs-grow');
+          var title = el('p', 'gs-item-title', row.insurer + ' ');
+          if (row.lowest) title.appendChild(el('span', 'gs-pill ok', 'Lowest'));
+          main.appendChild(title);
+          main.appendChild(el('p', 'gs-item-detail', 'via ' + row.agent + ' · ' + M.formatMoney(row.premiumCents) + ' for ' + termLabel(row.termDays) + (row.notes ? ' · ' + row.notes : '')));
+          if (row.saving != null && row.saving !== 0) {
+            main.appendChild(el('p', 'gs-mission-saving' + (row.saving > 0 ? ' is-less' : ' is-more'),
+              row.saving > 0 ? 'Saves ' + M.formatMoney(row.saving) + ' a year' : M.formatMoney(-row.saving) + ' a year more'));
+          }
+          li.appendChild(main);
+          li.appendChild(el('span', 'gs-mission-amount', M.formatMoney(row.annual) + '/yr'));
+          list.appendChild(li);
+        });
+      }
+
+      // ── 4. Decide ──
+      function renderDecide() {
+        var d = data();
+        var p = d.packet || {};
+        var c = M.compare(p, d.requests);
+        var box = $('choices');
+        var was = state.choice;
+        box.textContent = '';
+        function choice(value, title, detail, payload) {
+          var label = el('label', 'gs-mission-choice');
+          var input = el('input');
+          input.type = 'radio';
+          input.name = 'choice';
+          input.value = value;
+          input._choice = payload;
+          input.addEventListener('change', function () { state.choice = value; });
+          label.appendChild(input);
+          var text = el('span', 'gs-grow');
+          text.appendChild(el('span', 'gs-item-title', title));
+          if (detail) text.appendChild(el('span', 'gs-item-detail', detail));
+          label.appendChild(text);
+          box.appendChild(label);
+          return input;
+        }
+        c.rows.forEach(function (row) {
+          choice('q:' + row.vendorId, 'Switch to ' + row.insurer, M.formatMoney(row.premiumCents) + ' for ' + termLabel(row.termDays) + ' via ' + row.agent,
+            { insurer: row.insurer, termDays: row.termDays, premiumCents: row.premiumCents, kept: false });
+        });
+        choice('keep', 'Keep ' + (p.insurer || 'the current policy'), p.premiumCents != null ? M.formatMoney(p.premiumCents) + ' for ' + termLabel(p.termDays) : 'Renew as it is',
+          { insurer: p.insurer || '', termDays: p.termDays || 182, premiumCents: p.premiumCents, kept: true });
+        var keepInsurer = el('input', 'gs-input gs-mission-keep-insurer');
+        keepInsurer.type = 'text';
+        keepInsurer.maxLength = 80;
+        keepInsurer.placeholder = 'Current insurer';
+        keepInsurer.setAttribute('aria-label', 'Current insurer');
+        keepInsurer.hidden = !!p.insurer;
+        box.appendChild(keepInsurer);
+        var pick = box.querySelector('input[value="' + (was || '') + '"]') || box.querySelector('input[type="radio"]');
+        if (pick) pick.checked = true;
+      }
+
+      $('decide-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var input = $('choices').querySelector('input:checked');
+        if (!input) { show('Pick what you’re going with.', true); return; }
+        var choice = Object.assign({}, input._choice);
+        if (choice.kept && !choice.insurer) {
+          choice.insurer = $('choices').querySelector('.gs-mission-keep-insurer').value.trim();
+          if (!choice.insurer) { show('Which insurer are you keeping?', true); return; }
+          if (M.checkText(choice.insurer)) { show(M.checkText(choice.insurer), true); return; }
+        }
+        if (choice.premiumCents == null) delete choice.premiumCents;
+        $('finish').disabled = true;
+        try {
+          await M.close(state.mission, choice);
+          state.mission = await M.get(state.mission.id);
+          render();
+          window.scrollTo(0, 0);
+        } catch (err) { show(err.message, true); }
+        finally { $('finish').disabled = false; }
+      });
+
+      $('stop').addEventListener('click', async function () {
+        if (!window.confirm('Stop this mission? The renewal stays on your list as a normal reminder.')) return;
+        try {
+          await M.cancel(state.mission);
+          state.mission = await M.get(state.mission.id);
+          render();
+        } catch (err) { show(err.message, true); }
+      });
+
+      // ── Page ──
+      function render() {
+        var m = state.mission;
+        $('mission-label').textContent = 'Renews ' + M.longDate(m.due_date) + (vehicleNames().length ? ' · ' + vehicleNames().join(', ') : '');
+        var open = m.status === 'active';
+        ['packet-panel', 'agents-panel', 'compare-panel', 'decide-panel'].forEach(function (id) { $(id).hidden = !open; });
+        $('steps').hidden = !open;
+        $('done-panel').hidden = open;
+        if (!open) {
+          var dec = (m.data || {}).decision;
+          if (m.status === 'done' && dec) {
+            $('done-title').textContent = dec.kept ? 'Staying with ' + dec.insurer : 'Switching to ' + dec.insurer;
+            $('done-text').textContent = (dec.premiumCents != null ? M.formatMoney(dec.premiumCents) + ' for ' + termLabel(dec.termDays) + '. ' : '') +
+              'Next renewal ' + M.longDate(dec.nextRenewal) + '. Insurance Genie will start shopping again about a month before.' +
+              (dec.kept ? '' : ' Remember to cancel the old policy once the new one starts.');
+          } else {
+            $('done-title').textContent = 'Mission stopped';
+            $('done-text').textContent = 'The renewal stays on your list as a normal reminder.';
+          }
+          return;
+        }
+        renderSteps();
+        renderPacket();
+        renderAgents();
+        renderCompare();
+        renderDecide();
+        var hasPacket = !!((m.data || {}).packet || {}).savedAt;
+        $('agents-panel').classList.toggle('gs-mission-later', !hasPacket);
+      }
+
+      (async function init() {
+        try {
+          var session = await GS.auth.requireSession();
+          if (!session) return;
+          var id = new URLSearchParams(location.search).get('id') || '';
+          var ctx = await GS.household.current();
+          if (!ctx) { $('mission-label').textContent = 'You are not part of a household yet.'; return; }
+          state.ctx = ctx;
+          if (!GS.household.canEdit(ctx)) {
+            $('mission-label').textContent = 'Only an owner or adult in ' + ctx.name + ' can run insurance missions.';
+            return;
+          }
+          var m = /^[0-9a-f-]{36}$/i.test(id) ? await M.get(id) : null;
+          if (!m) { $('mission-label').textContent = 'This mission isn’t available. It may belong to another household.'; return; }
+          state.mission = m;
+          var got = await Promise.all([M.vehicles(m), M.drivers(m.household_id), M.agents(m.household_id), GS.household.members(m.household_id)]);
+          state.vehicles = got[0];
+          state.drivers = got[1];
+          state.agents = got[2];
+          // Owners and adults start ticked; children and staff are listed, unticked.
+          state.adultDrivers = got[3].filter(function (x) { return x.role === 'owner' || x.role === 'adult' || x.role === 'member'; })
+            .map(function (x) { return String(x.name || '').split('@')[0].trim(); })
+            .filter(function (n) { return state.drivers.indexOf(n) >= 0; });
+          var me = got[3].find(function (x) { return x.userId === session.user.id; });
+          state.sender = me ? me.name : '';
+          render();
+          GS.shell.revealHash();
+        } catch (err) {
+          show(err.message || 'Could not load this mission.', true);
+          GS.shell.loadFailed();
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>

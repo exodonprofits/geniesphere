@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Dashboard · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261203b" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261203c" />
 </head>
 <body data-gs-shell="dashboard">
   <main class="gs-shell">
@@ -130,14 +130,15 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261203b"></script>
-  <script src="/shared/js/gs-client.js?v=20261203b"></script>
-  <script src="/shared/js/gs-auth.js?v=20261203b"></script>
-  <script src="/shared/components/gs-shell.js?v=20261203b"></script>
-  <script src="/core/household/household.js?v=20261203b"></script>
-  <script src="/core/tasks/tasks.js?v=20261203b"></script>
-  <script src="/core/ai/ai-gateway.js?v=20261203b"></script>
-  <script src="/core/agents/agents.js?v=20261203b"></script>
+  <script src="/shared/js/app-config.js?v=20261203c"></script>
+  <script src="/shared/js/gs-client.js?v=20261203c"></script>
+  <script src="/shared/js/gs-auth.js?v=20261203c"></script>
+  <script src="/shared/components/gs-shell.js?v=20261203c"></script>
+  <script src="/core/household/household.js?v=20261203c"></script>
+  <script src="/core/tasks/tasks.js?v=20261203c"></script>
+  <script src="/core/ai/ai-gateway.js?v=20261203c"></script>
+  <script src="/core/agents/agents.js?v=20261203c"></script>
+  <script src="/core/agents/missions.js?v=20261203c"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -575,15 +576,35 @@
         // their own private Finance Genie ones (RLS shows each person theirs).
         var adult = ctx.role === 'owner' || ctx.role === 'adult';
         if (rerun && adult) { try { await GS.agents.run(ctx.householdId); } catch (e) { /* the morning run still happens */ } }
-        var rows = await GS.agents.pending(ctx.householdId);
+        var got = await Promise.all([GS.agents.pending(ctx.householdId), adult ? GS.missions.active(ctx.householdId).catch(function () { return []; }) : []]);
+        var rows = got[0];
         var list = document.getElementById('inbox-list');
         list.textContent = '';
+        got[1].forEach(function (m) { list.appendChild(missionRow(m)); });
         rows.forEach(function (s) { list.appendChild(suggestionRow(ctx, s)); });
         updateInboxCount();
-        box.hidden = !rows.length;
+        box.hidden = !rows.length && !got[1].length;
+      }
+      // Missions in progress (0029, ADR-043): where each one is, and a way back in.
+      function missionRow(m) {
+        var li = el('li', 'gs-inbox-item gs-inbox-mission');
+        var mark = el('span', 'gs-inbox-mark');
+        mark.appendChild(GS.shell.icon('shield'));
+        li.appendChild(mark);
+        var text = el('div', 'gs-grow');
+        text.appendChild(el('p', 'gs-inbox-agent', 'Insurance Genie · Mission'));
+        text.appendChild(el('p', 'gs-item-title', 'Car insurance renews ' + GS.missions.longDate(m.due_date).replace(/, \d{4}$/, '')));
+        text.appendChild(el('p', 'gs-item-detail', GS.missions.progress(m).text));
+        var actions = el('div', 'gs-row gs-inbox-actions');
+        var open = el('a', 'gs-btn gs-btn-sm gs-btn-primary', 'Open mission');
+        open.href = '/core/agents/mission.html?id=' + encodeURIComponent(m.id);
+        actions.appendChild(open);
+        text.appendChild(actions);
+        li.appendChild(text);
+        return li;
       }
       function updateInboxCount() {
-        var open = document.querySelectorAll('#inbox-list > li:not(.is-decided)').length;
+        var open = document.querySelectorAll('#inbox-list > li:not(.is-decided):not(.gs-inbox-mission)').length;
         document.getElementById('inbox-count').textContent = open ? open + (open === 1 ? ' suggestion' : ' suggestions') : 'All done';
       }
       function suggestionRow(ctx, s) {
@@ -642,7 +663,7 @@
           });
           return li;
         }
-        var main = button(s.kind === 'upkeep.book_vendor' ? 'Write the message' : 'Approve', true);
+        var main = button(s.kind === 'upkeep.book_vendor' ? 'Write the message' : s.kind === 'insurance.start_mission' ? 'Start mission' : 'Approve', true);
         var no = button('Dismiss', false);
         main.addEventListener('click', async function () {
           setBusy(true); note.textContent = s.kind === 'upkeep.book_vendor' ? 'Writing…' : 'Saving…';
@@ -650,6 +671,7 @@
             if (s.kind !== 'upkeep.book_vendor') {
               var res = await GS.agents.approve(ctx.householdId, s);
               done('✓ ' + res.text);
+              if (res.href) { window.location.href = res.href; return; }
               window.dispatchEvent(new CustomEvent('gs:data-changed', { detail: { kind: 'tasks' } }));
               return;
             }

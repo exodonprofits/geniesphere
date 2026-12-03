@@ -1145,6 +1145,128 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_suggestions = d.household_suggestions.filter(x => x.agent !== 'finance'); window.__fakeDb.save(d); });
   step('Finance Genie: private credit suggestions; snooze hides for 2 days; I used it opens the card in Benefits');
 
+  // Insurance Genie mission (0029, ADR-043): shop the car insurance renewal.
+  await page.evaluate(() => {
+    const d = window.__fakeDb.load();
+    d.household_assets.push({ id: 'car-a', household_id: 'h1', kind: 'vehicle', name: 'Tesla', description: '2024 Tesla Model Y', usage: 'personal', active: true },
+      { id: 'car-b', household_id: 'h1', kind: 'vehicle', name: 'Van', description: 'Sprinter van', usage: 'business', active: true });
+    d.home_maintenance_items.push({ id: 'ins-a', household_id: 'h1', asset_id: 'car-a', title: 'Car insurance', template_key: 'insurance', is_renewal: true, every_days: 182, next_due: '2026-12-10', active: true },
+      { id: 'ins-b', household_id: 'h1', asset_id: 'car-b', title: 'Car insurance', template_key: 'insurance', is_renewal: true, every_days: 182, next_due: '2026-12-10', active: true });
+    d.household_vendors.push({ id: 'v-sara', household_id: 'h1', kind: 'vendor', name: 'Sara Lee', trade: 'Insurance agent', company: 'Lee Insurance', email: 'sara@example.com', active: true },
+      { id: 'v-tom', household_id: 'h1', kind: 'vendor', name: 'Tom Ortiz', trade: 'Insurance agent', email: 'tom@example.com', active: true });
+    d.household_suggestions.push({ id: 'ins1', household_id: 'h1', agent: 'insurance', kind: 'insurance.start_mission', status: 'pending', created_at: '2026-11-11T10:42:00Z',
+      title: 'Shop car insurance before it renews Dec 10', detail: '2024 Tesla Model Y and Sprinter van. I’ll put together a quote packet and draft requests to your agents; you send each one from your own Mail.',
+      payload: { due: '2026-12-10', itemIds: ['ins-a', 'ins-b'], vehicles: ['2024 Tesla Model Y', 'Sprinter van'] } });
+    window.__fakeDb.save(d);
+  });
+  await page.goto(BASE + '/core/dashboard/index.html');
+  const insRow = '#inbox-list > li:has-text("Shop car insurance")';
+  await page.waitForSelector(insRow);
+  assert.match(await page.textContent(insRow + ' .gs-inbox-agent'), /Insurance Genie/);
+  await page.click(insRow + ' button:has-text("Start mission")');
+  await page.waitForURL(/\/core\/agents\/mission\.html\?id=/);
+  await page.waitForSelector('#packet-panel:not([hidden])');
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_suggestions.find(x => x.id === 'ins1').status), 'approved', 'starting approves the suggestion');
+  assert.match(await page.textContent('#mission-label'), /Renews December 10, 2026 · 2024 Tesla Model Y, Sprinter van \(business use\)/);
+  assert.strictEqual(await page.textContent('#steps li[aria-current="step"]'), 'Packet');
+  // Packet: never-store numbers are refused.
+  await page.fill('#p-insurer', 'State Farm');
+  await page.fill('#p-premium', '1,840');
+  await page.fill('#p-coverage', 'Same as now, VIN 5YJ3E1EA7KF317000');
+  await page.click('#p-save');
+  await page.waitForFunction(() => /Leave out license, policy and VIN numbers/.test(document.getElementById('status').textContent));
+  assert.strictEqual(await page.evaluate(() => Object.keys(window.__fakeDb.load().household_missions[0].data.packet).length), 0, 'nothing saved');
+  await page.fill('#p-coverage', '250/500 liability, $500 deductible');
+  await page.click('#p-save');
+  await page.waitForFunction(() => /Packet saved/.test(document.getElementById('status').textContent));
+  const packet = await page.evaluate(() => window.__fakeDb.load().household_missions[0].data.packet);
+  assert.strictEqual(packet.premiumCents, 184000);
+  assert.strictEqual(packet.termDays, 182);
+  assert.deepStrictEqual(packet.drivers, ['Jimmy', 'Lan', 'Spouse'], 'drivers default to the household’s adults; family documents people are listed, unticked');
+  assert.strictEqual(await page.textContent('#steps li[aria-current="step"]'), 'Agents');
+  // Agents: insurance agents only; AI writes the first request.
+  await page.evaluate(() => {
+    document.addEventListener('click', (e) => { const a = e.target.closest('a[href^="mailto:"]'); if (a) { window.__mailto = a.href; e.preventDefault(); } }, true);
+    window.GenieSphere.ai.request = async (o) => ({ ok: true, result: { channel: 'email', subject: 'Auto quote for Dec 10', body: 'Hi Sara, our two cars renew Dec 10 with State Farm. Could you quote 6 months? Thanks, Jimmy' }, _task: o.task, _input: o.input });
+  });
+  assert.deepStrictEqual(await page.$$eval('#agent-add option', os => os.map(o => o.textContent)), ['Sara Lee · Insurance agent', 'Tom Ortiz · Insurance agent'], 'agents with an email; Mike (no email) is left out');
+  await page.click('#agent-add button');
+  await page.waitForSelector('#requests li:has-text("Sara Lee")');
+  await page.click('#requests li:has-text("Sara Lee") button:has-text("Write request")');
+  await page.waitForSelector('#requests li:has-text("Sara Lee") textarea');
+  assert.match(await page.inputValue('#requests li:has-text("Sara Lee") textarea'), /Could you quote 6 months/);
+  assert.match(await page.textContent('#requests li:has-text("Sara Lee") .gs-inbox-note'), /Written by Genie/);
+  await page.fill('#requests li:has-text("Sara Lee") textarea', 'Hi Sara, could you quote our two cars?');
+  await page.click('#requests li:has-text("Sara Lee") a:has-text("Open in Mail")');
+  await page.waitForSelector('#requests li:has-text("Sara Lee") .gs-pill:text-matches("^Sent ")');
+  assert.match(await page.evaluate(() => window.__mailto), /^mailto:sara%40example\.com\?subject=Auto%20quote%20for%20Dec%2010&body=Hi%20Sara%2C%20could%20you%20quote%20our%20two%20cars%3F$/, 'opens the edited draft in the user’s own Mail');
+  // The template when AI isn't available.
+  await page.evaluate(() => { window.GenieSphere.ai.request = async () => { throw new Error('busy'); }; });
+  await page.click('#agent-add button');
+  await page.waitForSelector('#requests li:has-text("Tom Ortiz")');
+  await page.click('#requests li:has-text("Tom Ortiz") button:has-text("Write request")');
+  await page.waitForSelector('#requests li:has-text("Tom Ortiz") textarea');
+  const tpl = await page.inputValue('#requests li:has-text("Tom Ortiz") textarea');
+  assert.match(tpl, /^Hi Tom,\n\nOur auto insurance renews on December 10, 2026 \(currently with State Farm\)/);
+  assert.match(tpl, /Vehicles: 2024 Tesla Model Y and Sprinter van \(business use\)\.\nDrivers: Jimmy, Lan and Spouse\./);
+  await page.click('#requests li:has-text("Tom Ortiz") a:has-text("Open in Mail")');
+  await page.waitForSelector('#requests li:has-text("Tom Ortiz") .gs-pill:text-matches("^Sent ")');
+  assert.strictEqual(await page.$('#agent-add select'), null, 'no more agents to add');
+  // 3 days without a reply: follow up.
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_missions[0].data.requests.find(r => r.vendorId === "v-tom").sentAt = new Date(Date.now() - 4 * 864e5).toISOString(); window.__fakeDb.save(d); });
+  await page.reload();
+  await page.waitForSelector('#requests li:has-text("Tom Ortiz") .gs-pill:has-text("Follow up")');
+  await page.click('#requests li:has-text("Tom Ortiz") button:has-text("Write follow-up")');
+  assert.match(await page.inputValue('#requests li:has-text("Tom Ortiz") textarea'), /Just following up/);
+  await page.click('#requests li:has-text("Tom Ortiz") a:has-text("Open in Mail")');
+  await page.waitForSelector('#requests li:has-text("Tom Ortiz") .gs-pill:has-text("Followed up")');
+  // Quotes and the comparison.
+  await page.click('#requests li:has-text("Sara Lee") button:has-text("Add quote")');
+  const qf = '#requests li:has-text("Sara Lee") form';
+  await page.fill(qf + ' input >> nth=0', 'Chubb');
+  await page.fill(qf + ' input >> nth=1', '1,620');
+  await page.click(qf + ' button:has-text("Save quote")');
+  await page.waitForSelector('#requests li:has-text("Sara Lee") .gs-pill:has-text("Quote in")');
+  await page.click('#requests li:has-text("Tom Ortiz") button:has-text("Add quote")');
+  const qt = '#requests li:has-text("Tom Ortiz") form';
+  await page.fill(qt + ' input >> nth=0', 'Progressive');
+  await page.fill(qt + ' input >> nth=1', '3500');
+  await page.selectOption(qt + ' select', '365');
+  await page.click(qt + ' button:has-text("Save quote")');
+  await page.waitForSelector('#requests li:has-text("Tom Ortiz") .gs-pill:has-text("Quote in")');
+  const rows = await page.$$eval('#compare > li', ls => ls.map(l => l.textContent));
+  assert.strictEqual(rows.length, 3, 'current policy plus 2 quotes');
+  assert.match(rows[0], /Now: State Farm.*\$3,680\/yr/);
+  assert.match(rows[1], /Chubb Lowest.*Saves \$440 a year.*\$3,240\/yr/);
+  assert.match(rows[2], /Progressive.*\$180 a year less|Progressive.*Saves \$180 a year/);
+  assert.strictEqual(await page.isChecked('#choices input[value="q:v-sara"]'), true, 'the lowest quote is preselected as quotes come in');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the mission fits a phone');
+  await page.screenshot({ path: path.join(OUT, 'mission-phone.png'), fullPage: true });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.screenshot({ path: path.join(OUT, 'mission.png'), fullPage: true });
+  // The dashboard shows where it is.
+  await page.goto(BASE + '/core/dashboard/index.html');
+  await page.waitForSelector('#inbox-list > li.gs-inbox-mission');
+  assert.match(await page.textContent('#inbox-list > li.gs-inbox-mission'), /Car insurance renews December 10.*2 of 2 sent · 2 quotes in/);
+  await page.click('#inbox-list > li.gs-inbox-mission a:has-text("Open mission")');
+  await page.waitForSelector('#decide-panel:not([hidden])');
+  // Decide: switch to Chubb; both cars' renewals move on 6 months.
+  assert.strictEqual(await page.isChecked('#choices input[value="q:v-sara"]'), true, 'the lowest quote is preselected');
+  await page.click('#finish');
+  await page.waitForSelector('#done-panel:not([hidden])');
+  assert.strictEqual(await page.textContent('#done-title'), 'Switching to Chubb');
+  assert.match(await page.textContent('#done-text'), /\$1,620 for 6 months\. Next renewal June 10, 2027\..*cancel the old policy/);
+  const after = await page.evaluate(() => { const d = window.__fakeDb.load(); return { m: d.household_missions[0], items: d.home_maintenance_items.filter(i => i.id.indexOf('ins-') === 0).map(i => i.next_due) }; });
+  assert.strictEqual(after.m.status, 'done');
+  assert.deepStrictEqual(after.items, ['2027-06-10', '2027-06-10'], 'both cars renew on the new date');
+  assert.ok(!/[0-9]{9,}/.test(JSON.stringify(after.m.data).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')), 'no long numbers stored');
+  await page.goto(BASE + '/core/dashboard/index.html');
+  await page.waitForFunction(() => document.querySelector('#household-name').textContent === 'Nguyen Home');
+  await page.waitForTimeout(300);
+  assert.strictEqual(await page.$('#inbox-list > li.gs-inbox-mission'), null, 'a finished mission leaves the dashboard');
+  step('Insurance mission: start from the inbox, packet (numbers refused), AI and template requests opened in own Mail, follow-up after 3 days, quotes compared per year, finish moves both renewals; fits a phone');
+
   // 9. Sign out from the shell
   await page.click('.gs-account-btn');
   await page.click('#gs-account-menu button:has-text("Sign out")');
