@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Dashboard · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261203d" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261203e" />
 </head>
 <body data-gs-shell="dashboard">
   <main class="gs-shell">
@@ -20,6 +20,31 @@
       </label>
     </header>
     <p id="status" class="gs-status" role="status"></p>
+
+    <!-- How do you want to use GenieSphere? Asked once per person (ADR-045) -->
+    <section id="start-choice" class="gs-panel gs-start-choice" aria-labelledby="start-choice-heading" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon gs-genie-mark" data-gs-icon="sparkle"></span>
+          <div>
+            <h2 id="start-choice-heading" class="gs-panel-title">How do you want to use GenieSphere?</h2>
+            <p class="gs-panel-sub">Pick where it opens. Both stay one tap away, and you can change it in Settings.</p>
+          </div>
+        </div>
+      </div>
+      <div class="gs-panel-body gs-start-options">
+        <button id="start-chat" class="gs-start-option" type="button">
+          <span class="gs-start-option-icon" data-gs-icon="sparkle"></span>
+          <span class="gs-start-option-title">Chat with Genie</span>
+          <span class="gs-start-option-detail">Just say what you need: “Add milk”, “Track my passport”, “What’s due this week?” Genie suggests; you approve.</span>
+        </button>
+        <button id="start-browse" class="gs-start-option" type="button">
+          <span class="gs-start-option-icon" data-gs-icon="grid"></span>
+          <span class="gs-start-option-title">Browse the pages</span>
+          <span class="gs-start-option-detail">This dashboard, then Tasks, Grocery, Home and the rest. Genie is still in the corner when you want it.</span>
+        </button>
+      </div>
+    </section>
 
     <!-- First-run setup checklist (ADR-034): owner and adults, until done or hidden -->
     <section id="setup" class="gs-panel gs-setup" aria-labelledby="setup-heading" hidden>
@@ -130,15 +155,15 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261203d"></script>
-  <script src="/shared/js/gs-client.js?v=20261203d"></script>
-  <script src="/shared/js/gs-auth.js?v=20261203d"></script>
-  <script src="/shared/components/gs-shell.js?v=20261203d"></script>
-  <script src="/core/household/household.js?v=20261203d"></script>
-  <script src="/core/tasks/tasks.js?v=20261203d"></script>
-  <script src="/core/ai/ai-gateway.js?v=20261203d"></script>
-  <script src="/core/agents/agents.js?v=20261203d"></script>
-  <script src="/core/agents/missions.js?v=20261203d"></script>
+  <script src="/shared/js/app-config.js?v=20261203e"></script>
+  <script src="/shared/js/gs-client.js?v=20261203e"></script>
+  <script src="/shared/js/gs-auth.js?v=20261203e"></script>
+  <script src="/shared/components/gs-shell.js?v=20261203e"></script>
+  <script src="/core/household/household.js?v=20261203e"></script>
+  <script src="/core/tasks/tasks.js?v=20261203e"></script>
+  <script src="/core/ai/ai-gateway.js?v=20261203e"></script>
+  <script src="/core/agents/agents.js?v=20261203e"></script>
+  <script src="/core/agents/missions.js?v=20261203e"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -568,6 +593,30 @@
         show('Setup hidden. Everything is still under each Genie and in Settings.');
       }
 
+      // Chat or browse (ADR-045): the login and the logo open the dashboard with
+      // ?start=1; someone who chose chat goes straight on to Genie.
+      async function startChoice(ctx) {
+        var box = document.getElementById('start-choice');
+        var view = await GS.household.startView(ctx.householdId);
+        if (view) return view;
+        async function choose(v) {
+          box.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+          try {
+            await GS.household.setStartView(ctx.householdId, v);
+            if (v === 'chat') { window.location.assign('/core/genie/index.html'); return; }
+            box.hidden = true;
+            show('GenieSphere will open here. You can switch to chat in Settings.');
+          } catch (err) {
+            box.querySelectorAll('button').forEach(function (b) { b.disabled = false; });
+            show(err.message, true);
+          }
+        }
+        document.getElementById('start-chat').onclick = function () { choose('chat'); };
+        document.getElementById('start-browse').onclick = function () { choose('browse'); };
+        box.hidden = false;
+        return null;
+      }
+
       // Approvals inbox (ADR-039).
       var inboxBusy = false;
       async function loadInbox(ctx, rerun) {
@@ -736,6 +785,13 @@
             document.getElementById('today-foot').textContent = 'Ask the household owner to add you.';
             renderTasks([]);
             return;
+          }
+          // Advisers have no Genie; the shell sends them to Tasks.
+          if (!GS.household.isAdviser(ctx)) {
+            var starting = /[?&]start=1(&|$)/.test(location.search);
+            if (starting) history.replaceState(null, '', location.pathname + location.hash);
+            var view = await startChoice(ctx).catch(function () { return null; });
+            if (starting && view === 'chat') { window.location.replace('/core/genie/index.html'); return; }
           }
           document.getElementById('household-name').textContent = ctx.name;
           renderSwitcher(ctx);

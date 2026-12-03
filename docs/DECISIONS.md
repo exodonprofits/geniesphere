@@ -472,3 +472,16 @@ Also from the pass: the dashboard's quick-status `<aside>` became a labelled gro
 - **Not in this step:** starting missions from chat (they start from the dashboard), editing or removing Home items, outside channels (SMS/email). Step 2 is a chat box on the dashboard; step 3 (texting Genie) stays VALIDATE FIRST.
 
 **Reason:** Typing "Lan's passport expires April 2, 2031" is faster than three form screens on a phone, and the approve card keeps the person in control. Reusing the existing actions and permissions meant no migration and no new service.
+
+## ADR-045 — Chat or browse: each person picks how GenieSphere opens
+
+**Decision:** Each person chooses whether GenieSphere opens in Genie chat or on the dashboard. Owner direction: "give user option: chat option or traditional way browse the site".
+
+- **Stored per person, per household:** `household_member_prefs.start_view` (0030), `'chat'` or `'browse'`; null means not chosen yet. Same own-row RLS as the setup checklist (0023): nobody sets it for someone else. Read and written only through `GS.household.startView` / `setStartView`.
+- **Asked once:** the dashboard shows "How do you want to use GenieSphere?" until the person picks. Picking Chat opens Genie right away.
+- **Where it applies:** only the way in. Login (no `?next=`) and the logo go to `/core/dashboard/index.html?start=1`; with `chat` the dashboard replaces itself with `/core/genie/index.html`. The Dashboard nav item and Genie's "Browse the pages" button always open the dashboard, so nobody is locked into chat.
+- **Changeable** in Settings → "How GenieSphere opens" (Chat / Browse).
+- **Genie page puts the chat first**, above "This week", so chat people land on the conversation, not a task list.
+- **Advisers** never see it: they have no Genie and the shell sends them to Tasks.
+
+**Reason:** Some people want to just type; others want to see the lists. One small column and a redirect give both without a second app shell. Kept in the database rather than the browser so the choice follows the person across phone and laptop. The step 2 "Ask Genie" bar on the dashboard was dropped: the floating Genie button already does that job.

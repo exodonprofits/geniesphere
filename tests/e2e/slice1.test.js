@@ -1324,6 +1324,52 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.keyboard.press('Escape');
   step('Genie Home actions: vehicle then its renewal (order enforced), passport by date, vendor, mark done; Home refreshes; Undo');
 
+  // Chat or browse (0030, ADR-045): asked once, per person; login and the logo honour it.
+  await page.goto(BASE + '/core/dashboard/index.html');
+  await page.waitForSelector('#start-choice:not([hidden])');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(OUT, 'start-choice-phone.png') });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.click('#start-browse');
+  await page.waitForSelector('#start-choice[hidden]', { state: 'attached' });
+  assert.match(await page.textContent('#status'), /open here/);
+  const myPrefs = () => page.evaluate(() => { const d = window.__fakeDb.load(); const me = d.session.user.id;
+    return d.household_member_prefs.filter(r => r.user_id === me).map(r => r.start_view); });
+  assert.deepStrictEqual(await myPrefs(), ['browse']);
+  await page.goto(BASE + '/core/dashboard/index.html?start=1');
+  await page.waitForFunction(() => location.search === '' && !/Loading/.test(document.getElementById('household-name').textContent));
+  assert.strictEqual(await page.isHidden('#start-choice'), true, 'asked only once');
+  await page.goto(BASE + '/core/settings/index.html');
+  await page.waitForSelector('#start-panel:not([hidden])');
+  assert.strictEqual(await page.getAttribute('#start-browse', 'aria-pressed'), 'true');
+  await page.click('#start-chat');
+  await page.waitForFunction(() => document.getElementById('start-chat').getAttribute('aria-pressed') === 'true');
+  assert.deepStrictEqual(await myPrefs(), ['chat']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => { document.getElementById('start-panel').scrollIntoView(); window.scrollBy(0, -90); });
+  await page.screenshot({ path: path.join(OUT, 'start-settings-phone.png') });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.click('.gs-topbar-brand');
+  await page.waitForURL(BASE + '/core/genie/index.html');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(OUT, 'start-genie-phone.png') });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.click('a:has-text("Browse the pages")');
+  await page.waitForURL(BASE + '/core/dashboard/index.html');
+  await page.waitForFunction(() => !/Loading/.test(document.getElementById('household-name').textContent));
+  assert.strictEqual(page.url(), BASE + '/core/dashboard/index.html', 'the Dashboard link still opens the dashboard');
+  // Not chosen yet: picking Chat opens Genie now.
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_member_prefs = d.household_member_prefs.filter(r => r.user_id !== d.session.user.id); window.__fakeDb.save(d); });
+  await page.reload();
+  await page.click('#start-chat');
+  await page.waitForURL(BASE + '/core/genie/index.html');
+  await page.waitForSelector('.gs-genie-input, textarea');
+  assert.deepStrictEqual(await myPrefs(), ['chat']);
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_member_prefs.forEach(r => { if (r.user_id === d.session.user.id) r.start_view = 'browse'; }); window.__fakeDb.save(d); });
+  step('Chat or browse: asked once on the dashboard; Settings switches it; the logo opens Genie for chat people; Browse the pages still reaches the dashboard');
+
   // 9. Sign out from the shell
   await page.click('.gs-account-btn');
   await page.click('#gs-account-menu button:has-text("Sign out")');
