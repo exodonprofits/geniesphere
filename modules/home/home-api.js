@@ -1,11 +1,11 @@
 /**
- * Home Genie: recurring upkeep for the household's places and vehicles
- * (module service).
+ * Home Genie: recurring upkeep for the household's places and vehicles, and
+ * the family's documents (module service).
  *
- *   GenieSphere.home.catalogFor(asset)               upkeep to offer for a place or vehicle
+ *   GenieSphere.home.catalogFor(asset)               upkeep to offer for a place or vehicle; documents for a person
  *   GenieSphere.home.FREQUENCIES / LAST_DONE / USES
  *   GenieSphere.home.expiryOptions()                 [[date|null, label]] for renewals
- *   await GenieSphere.home.listAssets(householdId)   -> [asset] places first, then vehicles
+ *   await GenieSphere.home.listAssets(householdId)   -> [asset] places, then vehicles, then people
  *   await GenieSphere.home.addAsset(householdId, { kind, name, description?, usage, ownerLabel? })
  *   await GenieSphere.home.updateAsset(asset, { name, description?, usage, ownerLabel? })   kind can't change
  *   await GenieSphere.home.removeAsset(assetId)      // stops tracking it and its upkeep
@@ -14,7 +14,7 @@
  *   await GenieSphere.home.list(householdId)         -> [item] sorted by next_due
  *   await GenieSphere.home.add(householdId, assetId, [{ key?, title, everyDays, renewal?, leadDays?,
  *                                                      lastDone? | daysAgo? | nextDue? }])
- *   await GenieSphere.home.update(itemId, { everyDays, nextDue })
+ *   await GenieSphere.home.update(itemId, { everyDays, nextDue })   nextDue: also a document's new expiry date
  *   await GenieSphere.home.markDone(item)            // done today (renewal: next period), rescheduled
  *   await GenieSphere.home.remove(itemId)
  *   GenieSphere.home.status(item, now)               -> { tone, label, days }
@@ -29,8 +29,14 @@
  *   await GenieSphere.home.removeVendor(vendorId)    // adults; unlinks its upkeep
  *   GenieSphere.home.telHref(phone) / smsHref(phone) -> 'tel:+16305550142' | null
  *
- * Asset:  { id, kind 'place'|'vehicle', name, description, usage 'personal'|'business', owner_label }
- * Item:   { id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days, vendor_id }
+ * Asset:  { id, kind 'place'|'vehicle'|'person', name, description, usage 'personal'|'business', owner_label }
+ * Item:   { id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days, vendor_id, term_from_renewal }
+ *
+ * Family documents (0028, ADR-042): a person's passport, license, Global Entry
+ * or PreCheck is a renewal item with an exact expiry date. Only the date is
+ * kept, never a document number. Its term restarts when it is renewed
+ * (term_from_renewal), so "Renewed" sets the next expiry to today + term; the
+ * new date can then be corrected from the document.
  * Vendor: { id, kind 'vendor'|'staff', name, trade, company, phone, email, notes }
  *
  * Tasks are not created here: the database (0009, 0011) adds a household task
@@ -58,7 +64,7 @@
       owner_label: business ? ((a.ownerLabel || '').trim().slice(0, 80) || null) : null
     };
   }
-  var COLS = 'id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days, vendor_id, active, created_at';
+  var COLS = 'id, asset_id, template_key, title, every_days, next_due, last_done, is_renewal, lead_days, vendor_id, term_from_renewal, active, created_at';
   var VENDOR_COLS = 'id, kind, name, trade, company, phone, email, notes, created_at';
   var TRADES = ['Plumber', 'Electrician', 'HVAC', 'Handyman', 'Landscaper', 'Lawn care', 'Snow removal', 'Pool & spa', 'Pest control',
     'Roofer', 'Gutters', 'Cleaning service', 'Window cleaning', 'Painter', 'Appliance repair', 'Garage door', 'Security system',
@@ -81,7 +87,8 @@
     { key: 'fridge_filter', title: 'Replace fridge water filter', every: 180, hint: 'Check the model in the door' },
     { key: 'sump_pump', title: 'Test sump pump', every: 90, hint: 'Pour a bucket of water into the pit' },
     { key: 'dishwasher_filter', title: 'Clean dishwasher filter', every: 30, hint: 'Twist out, rinse, put back' },
-    { key: 'outdoor_faucets', title: 'Winterize outdoor faucets', every: 365, hint: 'Before the first freeze' }
+    { key: 'outdoor_faucets', title: 'Winterize outdoor faucets', every: 365, hint: 'Before the first freeze' },
+    { key: 'home_insurance', title: 'Home insurance renewal', every: 365, hint: 'A month ahead leaves time to compare quotes', renewal: true, lead: 30 }
   ];
   var VEHICLE_CATALOG = [
     { key: 'oil_change', title: 'Oil change', every: 180, hint: 'Or at the mileage on the sticker, whichever comes first', common: true },
@@ -95,6 +102,20 @@
     { key: 'insurance', title: 'Insurance renewal', every: 182, hint: 'Every 6 months for most auto policies', common: true, renewal: true, lead: 30 },
     { key: 'emissions', title: 'Emissions test', every: 730, hint: 'Illinois: every 2 years for most cars 4+ years old; due before the sticker', renewal: true, lead: 45 }
   ];
+  // Documents: exact expiry dates, flagged well ahead (lead days), and a term
+  // that starts again when renewed. Never the document number.
+  var PERSON_CATALOG = [
+    { key: 'passport', title: 'Passport', every: 3650, terms: [3650, 1825], common: true, renewal: true, exact: true, lead: 270,
+      hint: 'Many countries require 6 months left on it, and renewal takes weeks: flagged 9 months ahead. Under 16: every 5 years.' },
+    { key: 'drivers_license', title: 'Driver’s license', every: 1460, terms: [1460, 2920], common: true, renewal: true, exact: true, lead: 90,
+      hint: 'Flying in the US needs a REAL ID (star in the corner) or a passport.' },
+    { key: 'global_entry', title: 'Global Entry', every: 1825, terms: [1825], renewal: true, exact: true, lead: 240,
+      hint: 'You can apply to renew up to a year early; interviews can take a while.' },
+    { key: 'tsa_precheck', title: 'TSA PreCheck', every: 1825, terms: [1825], renewal: true, exact: true, lead: 180,
+      hint: 'Renew online up to 6 months before it expires.' }
+  ];
+  var TERMS = [[1460, 'Every 4 years'], [1825, 'Every 5 years'], [2920, 'Every 8 years'], [3650, 'Every 10 years']];
+  var KIND_ORDER = { place: 0, vehicle: 1, person: 2 };
   var FREQUENCIES = [[30, 'Every month'], [90, 'Every 3 months'], [182, 'Every 6 months'], [180, 'Every 6 months'], [365, 'Every year'], [730, 'Every 2 years']];
   // Rental properties are managed in Rental Genie, not here (ADR-021).
   var USES = [['personal', 'Personal'], ['business', 'Business']];
@@ -130,10 +151,16 @@
     },
     catalogFor: function (asset) {
       if (asset.kind === 'vehicle') return VEHICLE_CATALOG;
+      if (asset.kind === 'person') return PERSON_CATALOG;
       return PLACE_CATALOG;
     },
     findTemplate: function (key) {
-      return PLACE_CATALOG.concat(VEHICLE_CATALOG).find(function (c) { return c.key === key; }) || null;
+      return PLACE_CATALOG.concat(VEHICLE_CATALOG, PERSON_CATALOG).find(function (c) { return c.key === key; }) || null;
+    },
+    // Document terms ([[days, label]]): a template's own, or all of them.
+    termsFor: function (template) {
+      var keep = template && template.terms;
+      return TERMS.filter(function (t) { return !keep || keep.indexOf(t[0]) !== -1; });
     },
     // Renewals: the end of one of the next 12 months (stickers and policies run to month end).
     expiryOptions: function () {
@@ -145,14 +172,14 @@
       return out;
     },
     frequencyLabel: function (days) {
-      var f = FREQUENCIES.find(function (x) { return x[0] === days; });
+      var f = FREQUENCIES.concat(TERMS).find(function (x) { return x[0] === days; });
       return f ? f[1] : 'Every ' + days + ' days';
     },
 
     async listAssets(householdId) {
       var rows = check(await db().from('household_assets').select(ASSET_COLS)
         .eq('household_id', householdId).eq('active', true).order('created_at', { ascending: true }));
-      return rows.sort(function (a, b) { return (a.kind === b.kind ? 0 : a.kind === 'place' ? -1 : 1); });
+      return rows.sort(function (a, b) { return (KIND_ORDER[a.kind] || 0) - (KIND_ORDER[b.kind] || 0); });
     },
     // Same rule as the database (gs_asset_key, 0026): no case, spaces or punctuation.
     assetKey: assetKey,
@@ -165,8 +192,8 @@
     async addAsset(householdId, a) {
       var row = assetRow(a);
       row.household_id = householdId;
-      row.kind = a.kind === 'vehicle' ? 'vehicle' : 'place';
-      if (!row.name) throw new Error('Give it a name, e.g. “Lake house” or “F-150”.');
+      row.kind = a.kind === 'vehicle' || a.kind === 'person' ? a.kind : 'place';
+      if (!row.name) throw new Error(row.kind === 'person' ? 'Add their name, e.g. “Lan”.' : 'Give it a name, e.g. “Lake house” or “F-150”.');
       var out = check(await db().from('household_assets').insert(row).select(ASSET_COLS));
       return out[0];
     },
@@ -241,7 +268,8 @@
         if (next < t) next = t;
         return { household_id: householdId, asset_id: assetId, template_key: it.key || null, title: String(it.title).trim().slice(0, 120),
           every_days: every, last_done: it.lastDone || null, next_due: next,
-          is_renewal: !!it.renewal, lead_days: it.renewal ? Math.min(Math.max(Number(it.leadDays) || 30, 7), 60) : 7 };
+          is_renewal: !!it.renewal, lead_days: it.renewal ? Math.min(Math.max(Number(it.leadDays) || 30, 7), 300) : 7,
+          term_from_renewal: !!(it.renewal && it.termFromRenewal) };
       });
       return check(await db().from('home_maintenance_items').insert(rows).select(COLS));
     },
@@ -252,10 +280,11 @@
       check(await db().from('home_maintenance_items').update(row).eq('id', itemId));
     },
     // Done today. A renewal moves on by one period from its expiry date, not
-    // from today (renewing a sticker early doesn't change its month).
+    // from today (renewing a sticker early doesn't change its month); a
+    // document's new term starts today.
     nextAfterDone: function (item) {
       var t = today();
-      if (!item.is_renewal) return addDays(t, item.every_days);
+      if (!item.is_renewal || item.term_from_renewal) return addDays(t, item.every_days);
       var next = addDays(item.next_due, item.every_days);
       while (next <= t) next = addDays(next, item.every_days);
       return next;
@@ -271,11 +300,13 @@
     status: function (item, now) {
       var due = parse(item.next_due);
       var days = Math.round((due - parse(iso(now || new Date()))) / 864e5);
-      var when = due.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      var when = due.toLocaleDateString(undefined, due.getFullYear() === (now || new Date()).getFullYear()
+        ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
       var lead = item.lead_days || 7;
       if (item.is_renewal) {
         if (days < 0) return { tone: 'urgent', label: 'Expired · ' + when, days: days };
-        if (days <= lead) return { tone: 'warn', label: days === 0 ? 'Expires today' : 'Expires in ' + days + (days === 1 ? ' day' : ' days'), days: days };
+        if (days <= lead) return { tone: 'warn', label: days === 0 ? 'Expires today' : days <= 31 ? 'Expires in ' + days + (days === 1 ? ' day' : ' days')
+          : 'Renew now · expires ' + when, days: days };
         return { tone: 'ok', label: 'Expires ' + when, days: days };
       }
       if (days < 0) return { tone: 'urgent', label: 'Overdue · ' + when, days: days };

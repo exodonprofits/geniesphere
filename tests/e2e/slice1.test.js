@@ -953,7 +953,7 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   const edited = await page.evaluate((id) => window.__fakeDb.load().household_assets.find(a => a.id === id), truck.id);
   assert.deepStrictEqual([edited.name, edited.description, edited.usage, edited.owner_label], ['Work truck', '2021 Ford F-150 XLT', 'business', 'Victoria Nails']);
   assert.strictEqual(await page.textContent('#asset-' + truck.id + ' .gs-panel-title'), 'Work truck');
-  assert.strictEqual(await page.textContent('#asset-panel-title'), 'Add another home or vehicle', 'the form goes back to adding');
+  assert.strictEqual(await page.textContent('#asset-panel-title'), 'Add another home, vehicle or person', 'the form goes back to adding');
   // A duplicate made before this check is flagged; Edit → Remove clears it.
   await page.evaluate(() => { const d = window.__fakeDb.load(); const home = d.household_assets.find(a => a.kind === 'place' && a.active !== false);
     d.household_assets.push({ id: 'dup-home', household_id: home.household_id, kind: 'place', name: home.name.toUpperCase(), description: null, usage: 'personal', owner_label: null, active: true, created_at: '2026-11-11T00:00:00Z' });
@@ -982,6 +982,49 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
   await page.click('#as-cancel');
   await page.setViewportSize({ width: 1100, height: 800 });
   step('Homes & vehicles: Edit in place (kind locked), Remove from Edit, duplicates caught as you type and refused, old ones flagged');
+
+  // Family documents (0028, ADR-042): a person, their passport by exact expiry date, renewed, date corrected.
+  await page.click('#kind [data-kind=person]');
+  assert.ok(await page.$eval('#as-usage-wrap', e => e.hidden), 'a person has no Personal/Business choice');
+  assert.strictEqual(await page.textContent('#as-btn'), 'Next: choose documents');
+  await page.fill('#as-name', 'Lan');
+  await page.fill('#as-desc', 'Daughter');
+  await page.click('#as-btn');
+  await page.waitForFunction(() => document.querySelector('#setup-title').textContent === 'Which documents does Lan have?');
+  assert.ok(await page.isChecked('#setup-list input[aria-label="Passport"]'), 'passport is picked by default');
+  assert.ok(await page.isChecked('#setup-list input[aria-label="Driver’s license"]'), 'so is the license');
+  assert.strictEqual(await page.$$eval('#setup-list input[type=date]', els => els.length), 4, 'every document asks for its exact expiry date');
+  await page.fill('#setup-list input[aria-label="Expires: Passport"]', '2027-06-03');
+  await page.click('#start-btn');
+  await page.waitForFunction(() => /Lan is set up.*Skipped \(no date yet\): Driver’s license/.test(document.querySelector('#status').textContent));
+  const lan = await page.evaluate(() => window.__fakeDb.load().household_assets.find(a => a.kind === 'person' && a.name === 'Lan'));
+  const pp = await page.evaluate((id) => window.__fakeDb.load().home_maintenance_items.filter(i => i.asset_id === id), lan.id);
+  assert.strictEqual(pp.length, 1, 'only the dated document is tracked');
+  assert.deepStrictEqual([pp[0].template_key, pp[0].next_due, pp[0].every_days, pp[0].lead_days, pp[0].is_renewal, pp[0].term_from_renewal],
+    ['passport', '2027-06-03', 3650, 270, true, true]);
+  assert.ok(!Object.keys(pp[0]).some(k => /number|num/.test(k)), 'no document number is stored');
+  assert.ok(await page.evaluate(() => window.__fakeDb.load().household_tasks.some(t => t.title === 'Passport · Lan' && !t.completed_at)),
+    'a passport 7 months out already has a task (many countries need 6 months left)');
+  assert.strictEqual(await page.textContent('#asset-' + lan.id + ' .gs-upkeep .gs-pill'), 'Renew now · expires Jun 3, 2027');
+  assert.ok(await page.isVisible('#asset-' + lan.id + ' .gs-panel-icon svg'), 'a person card has its icon');
+  assert.strictEqual(await page.$$eval('#asset-' + lan.id + ' .gs-upkeep-who', els => els.length), 0, 'documents have no vendor picker');
+  await page.click('#asset-' + lan.id + ' .gs-upkeep button:has-text("Renewed")');
+  await page.waitForFunction(() => /Passport: renewed\. Next expiry .*change it here/.test(document.querySelector('#status').textContent));
+  const renewed = await page.evaluate((id) => window.__fakeDb.load().home_maintenance_items.find(i => i.asset_id === id), lan.id);
+  assert.strictEqual(renewed.next_due, await page.evaluate(() => GenieSphere.home.addDays(GenieSphere.home.today(), 3650)),
+    'a renewed passport runs 10 years from today, not from the old expiry');
+  assert.ok(await page.evaluate(() => !window.__fakeDb.load().household_tasks.some(t => t.title === 'Passport · Lan' && !t.completed_at)), 'its task closed');
+  assert.match(await page.textContent('#asset-' + lan.id + ' .gs-upkeep .gs-task-meta'), /^Valid 10 years · renewed /);
+  await page.fill('#asset-' + lan.id + ' input.gs-upkeep-date', '2036-10-30');
+  await page.waitForFunction(() => /Passport: expires Oct 30, 2036/.test(document.querySelector('#status').textContent));
+  assert.strictEqual(await page.evaluate((id) => window.__fakeDb.load().home_maintenance_items.find(i => i.asset_id === id).next_due, lan.id), '2036-10-30',
+    'the date from the new passport can be corrected');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Home with a person fits a phone');
+  await page.$eval('#asset-' + lan.id, el => el.scrollIntoView());
+  await page.screenshot({ path: path.join(OUT, 'home-person-phone.png'), fullPage: false });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  step('Family documents: a person, passport by exact date (no number), flagged 9 months ahead, renewed from today, date corrected');
 
   // Approvals inbox (0025, ADR-039): the Genies suggest; the owner approves, writes the vendor message, dismisses.
   await page.evaluate(() => {

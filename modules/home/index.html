@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Home upkeep · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261203a" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261203b" />
 </head>
 <body data-gs-shell="home">
   <main class="gs-shell">
     <header class="gs-page-header">
       <div>
         <p class="gs-eyebrow"><span data-gs-icon="wrench"></span>Home Genie</p>
-        <h1 class="gs-title">Homes &amp; <em>vehicles</em></h1>
+        <h1 class="gs-title">Homes, vehicles &amp; <em>documents</em></h1>
         <p id="household-label" class="gs-subtitle" data-gs-loading="Couldn’t load your household">Loading…</p>
         <div id="filter" class="gs-seg" role="group" aria-label="Show" hidden></div>
       </div>
@@ -85,21 +85,21 @@
       </div>
       <ul id="setup-list" class="gs-list gs-panel-body gs-upkeep-list"></ul>
       <div class="gs-panel-foot">
-        <span>Not sure when something was last done, or when it expires? Leave it on “not sure”: those are spread over the coming weeks.</span>
+        <span id="setup-foot">Not sure when something was last done, or when it expires? Leave it on “not sure”: those are spread over the coming weeks.</span>
         <button id="start-btn" class="gs-btn gs-btn-primary" type="button">Start schedule</button>
       </div>
     </section>
 
     <!-- Add a place or vehicle -->
-    <p id="assistant-note" class="gs-plan-note" hidden>You can mark upkeep done. An adult in the household adds homes and vehicles and changes schedules.</p>
+    <p id="assistant-note" class="gs-plan-note" hidden>You can mark upkeep done. An adult in the household adds homes, vehicles and people and changes schedules.</p>
 
     <section id="asset-panel" class="gs-panel">
       <div class="gs-panel-head">
         <div class="gs-panel-head-left">
           <span class="gs-panel-icon" data-gs-icon="sparkle"></span>
           <div>
-            <h2 id="asset-panel-title" class="gs-panel-title">Add a home or vehicle</h2>
-            <p id="asset-panel-sub" class="gs-panel-sub">Homes you live in, and the family’s vehicles. Mark business vehicles so they can be handed off or filtered. Rentals live in Rental Genie.</p>
+            <h2 id="asset-panel-title" class="gs-panel-title">Add a home, vehicle or person</h2>
+            <p id="asset-panel-sub" class="gs-panel-sub">Homes you live in, and the family’s vehicles. Mark business vehicles so they can be handed off or filtered. Add people to track passports and licenses (expiry dates only, never numbers). Rentals live in Rental Genie.</p>
           </div>
         </div>
       </div>
@@ -107,6 +107,7 @@
         <div id="kind" class="gs-seg gs-seg-inline" role="group" aria-label="What is it">
           <button type="button" class="gs-seg-btn" data-kind="place" aria-pressed="true">Home</button>
           <button type="button" class="gs-seg-btn" data-kind="vehicle" aria-pressed="false">Vehicle</button>
+          <button type="button" class="gs-seg-btn" data-kind="person" aria-pressed="false">Person</button>
         </div>
         <label class="gs-label">Name
           <input id="as-name" class="gs-input" type="text" maxlength="60" placeholder="e.g. Main house" autocomplete="off" aria-describedby="as-dup" />
@@ -131,12 +132,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261203a"></script>
-  <script src="/shared/js/gs-client.js?v=20261203a"></script>
-  <script src="/shared/js/gs-auth.js?v=20261203a"></script>
-  <script src="/shared/components/gs-shell.js?v=20261203a"></script>
-  <script src="/core/household/household.js?v=20261203a"></script>
-  <script src="/modules/home/home-api.js?v=20261203a"></script>
+  <script src="/shared/js/app-config.js?v=20261203b"></script>
+  <script src="/shared/js/gs-client.js?v=20261203b"></script>
+  <script src="/shared/js/gs-auth.js?v=20261203b"></script>
+  <script src="/shared/components/gs-shell.js?v=20261203b"></script>
+  <script src="/core/household/household.js?v=20261203b"></script>
+  <script src="/modules/home/home-api.js?v=20261203b"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -145,8 +146,10 @@
                     vendorKind: 'vendor', editing: null, editingAsset: null };
       var PLACEHOLDERS = {
         place: ['e.g. Main house, Lake house', 'e.g. South Elgin'],
-        vehicle: ['e.g. F-150', 'e.g. 2022 Ford F-150']
+        vehicle: ['e.g. F-150', 'e.g. 2022 Ford F-150'],
+        person: ['e.g. Lan', 'e.g. Daughter']
       };
+      var NOUN = { place: 'home', vehicle: 'vehicle', person: 'person' };
       function $(id) { return document.getElementById(id); }
       function el(tag, className, text) {
         var node = document.createElement(tag);
@@ -163,11 +166,12 @@
         $('status').textContent = (isError ? GS.friendlyError(message) : message) || '';
         $('status').classList.toggle('gs-error', !!isError);
       }
-      function frequencySelect(value, label) {
+      function frequencySelect(value, label, options) {
+        var opts = options || H.FREQUENCIES;
         var s = el('select', 'gs-input gs-upkeep-every');
         s.setAttribute('aria-label', label);
-        H.FREQUENCIES.forEach(function (f) { s.appendChild(new Option(f[1], String(f[0]))); });
-        if (!H.FREQUENCIES.some(function (f) { return f[0] === value; })) s.appendChild(new Option(H.frequencyLabel(value), String(value)));
+        opts.forEach(function (f) { s.appendChild(new Option(f[1], String(f[0]))); });
+        if (!opts.some(function (f) { return f[0] === value; })) s.appendChild(new Option(H.frequencyLabel(value), String(value)));
         s.value = String(value);
         return s;
       }
@@ -175,7 +179,16 @@
         var p = d.split('-');
         return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
       }
-      function kindIcon(asset) { return asset.kind === 'vehicle' ? 'car' : 'house'; }
+      function kindIcon(asset) { return asset.kind === 'vehicle' ? 'car' : asset.kind === 'person' ? 'user' : 'house'; }
+      // A document's exact expiry date (0028): never a number, only the date.
+      function dateInput(value, label) {
+        var d = el('input', 'gs-input gs-upkeep-date');
+        d.type = 'date';
+        d.min = H.today();
+        if (value) d.value = value;
+        d.setAttribute('aria-label', label);
+        return d;
+      }
 
       // ── Filter: All / Personal / Business (only when there's a mix) ──
       function renderFilter() {
@@ -312,8 +325,10 @@
         var li = el('li', 'gs-upkeep');
         var main = el('div', 'gs-upkeep-main');
         main.appendChild(el('p', 'gs-task-title', item.title));
-        var meta = el('p', 'gs-task-meta', (item.is_renewal ? 'Renews ' + H.frequencyLabel(item.every_days).toLowerCase() : H.frequencyLabel(item.every_days)) +
-          (item.last_done ? ' · last done ' + shortDate(item.last_done) : ''));
+        var meta = el('p', 'gs-task-meta', item.term_from_renewal
+          ? H.frequencyLabel(item.every_days).replace('Every ', 'Valid ') + (item.last_done ? ' · renewed ' + shortDate(item.last_done) : '')
+          : (item.is_renewal ? 'Renews ' + H.frequencyLabel(item.every_days).toLowerCase() : H.frequencyLabel(item.every_days)) +
+            (item.last_done ? ' · last done ' + shortDate(item.last_done) : ''));
         var vendor = vendorById(item.vendor_id);
         if (vendor) meta.appendChild(vendorLink(vendor));
         main.appendChild(meta);
@@ -328,7 +343,8 @@
           var next = H.nextAfterDone(item);
           try {
             await H.markDone(item);
-            show(item.title + (item.is_renewal ? ': renewed. Next expiry ' : ': done. Next one ') + shortDate(next) + '.');
+            show(item.title + (item.is_renewal ? ': renewed. Next expiry ' : ': done. Next one ') + shortDate(next) + '.' +
+              (item.term_from_renewal ? ' If the new one shows a different date, change it here.' : ''));
             await load();
           } catch (err) { show(err.message, true); done.disabled = false; }
         });
@@ -336,10 +352,20 @@
         if (state.readOnly) return li;
         actions.appendChild(done);
         // Who does it goes last: on phones it wraps under Done / frequency / ×.
-        var who = state.vendors.length ? vendorPicker(item) : null;
+        // Documents have no vendor; their expiry date is edited instead.
+        var who = state.vendors.length && !item.term_from_renewal ? vendorPicker(item) : null;
         if (!state.canEdit) { if (who) actions.appendChild(who); li.appendChild(actions); return li; }
-        var every = frequencySelect(item.every_days, 'How often: ' + item.title);
-        every.addEventListener('change', async function () {
+        var every = item.term_from_renewal ? dateInput(item.next_due, 'Expires: ' + item.title) : frequencySelect(item.every_days, 'How often: ' + item.title);
+        if (item.term_from_renewal) every.addEventListener('change', async function () {
+          if (!every.value || every.value === item.next_due) return;
+          every.disabled = true;
+          try {
+            await H.update(item.id, { nextDue: every.value });
+            show(item.title + ': expires ' + shortDate(every.value) + '.');
+            await load();
+          } catch (err) { show(err.message, true); every.disabled = false; }
+        });
+        else every.addEventListener('change', async function () {
           every.disabled = true;
           var days = Number(every.value);
           try {
@@ -371,21 +397,26 @@
         var lt = el('label', 'gs-label gs-task-form-title', 'What');
         var title = el('input', 'gs-input');
         title.type = 'text'; title.maxLength = 120; title.autocomplete = 'off';
-        title.placeholder = asset.kind === 'vehicle' ? 'e.g. Replace tires' : 'e.g. Service the pool heater';
+        var person = asset.kind === 'person';
+        title.placeholder = asset.kind === 'vehicle' ? 'e.g. Replace tires' : person ? 'e.g. Passport' : 'e.g. Service the pool heater';
         var dl = el('datalist');
         dl.id = 'sugg-' + asset.id;
         title.setAttribute('list', dl.id);
         H.catalogFor(asset).filter(function (c) { return tracked.indexOf(c.key) === -1; })
           .forEach(function (c) { dl.appendChild(new Option(c.title)); });
         lt.appendChild(title); lt.appendChild(dl);
-        var lf = el('label', 'gs-label', 'How often');
+        var lf = el('label', 'gs-label', person ? 'Valid for' : 'How often');
         var every = el('select', 'gs-input');
-        H.FREQUENCIES.forEach(function (f) { every.appendChild(new Option(f[1], String(f[0]))); });
-        every.value = '365';
+        (person ? H.termsFor(null) : H.FREQUENCIES).forEach(function (f) { every.appendChild(new Option(f[1], String(f[0]))); });
+        every.value = person ? '3650' : '365';
         lf.appendChild(every);
-        var ll = el('label', 'gs-label', 'Last done');
-        var last = el('select', 'gs-input');
-        H.LAST_DONE.forEach(function (o) { last.appendChild(new Option(o[1].replace('Last done: ', ''), o[0] == null ? '' : String(o[0]))); });
+        var ll = el('label', 'gs-label', person ? 'Expires' : 'Last done');
+        var last;
+        if (person) { last = dateInput(null, 'Expires'); last.className = 'gs-input'; }
+        else {
+          last = el('select', 'gs-input');
+          H.LAST_DONE.forEach(function (o) { last.appendChild(new Option(o[1].replace('Last done: ', ''), o[0] == null ? '' : String(o[0]))); });
+        }
         ll.appendChild(last);
         var btn = el('button', 'gs-btn gs-btn-primary gs-task-form-btn', 'Add');
         btn.type = 'submit';
@@ -393,15 +424,23 @@
           var c = H.catalogFor(asset).find(function (x) { return x.title === title.value; });
           if (c) every.value = String(c.every === 182 ? 180 : c.every);
         });
+        if (person) title.addEventListener('input', function () {
+          var c = H.catalogFor(asset).find(function (x) { return x.title === title.value; });
+          if (c) every.value = String(c.every);
+        });
         form.addEventListener('submit', async function (e) {
           e.preventDefault();
           var name = title.value.trim();
-          if (!name) { show('Name the upkeep first.', true); title.focus(); return; }
+          if (!name) { show(person ? 'Name the document first, e.g. Passport.' : 'Name the upkeep first.', true); title.focus(); return; }
+          if (person && !last.value) { show('Add the expiry date from the document.', true); last.focus(); return; }
           var c = H.catalogFor(asset).find(function (x) { return x.title === name; });
           btn.disabled = true;
           try {
-            await H.add(state.ctx.householdId, asset.id, [{ key: c ? c.key : null, title: name, everyDays: Number(every.value),
-              daysAgo: last.value === '' ? null : Number(last.value), renewal: c && c.renewal, leadDays: c && c.lead }]);
+            await H.add(state.ctx.householdId, asset.id, [person
+              ? { key: c ? c.key : null, title: name, everyDays: Number(every.value), nextDue: last.value, renewal: true,
+                  termFromRenewal: true, leadDays: c ? c.lead : 90 }
+              : { key: c ? c.key : null, title: name, everyDays: Number(every.value),
+                  daysAgo: last.value === '' ? null : Number(last.value), renewal: c && c.renewal, leadDays: c && c.lead }]);
             show('Added: ' + name + ' · ' + asset.name);
             state.adding[asset.id] = false;
             await load();
@@ -432,7 +471,7 @@
         head.appendChild(left);
         var right = el('div', 'gs-asset-head-right');
         right.appendChild(el('span', 'gs-pill gs-pill-lg ' + (due ? 'warn' : items.length ? 'ok' : ''),
-          due ? due + ' due soon' : items.length ? 'On track' : 'No upkeep yet'));
+          due ? due + ' due soon' : items.length ? 'On track' : asset.kind === 'person' ? 'No documents yet' : 'No upkeep yet'));
         if (state.canEdit) {
           var edit = el('button', 'gs-btn gs-btn-sm gs-asset-edit', 'Edit');
           edit.type = 'button';
@@ -447,7 +486,7 @@
           var empty = el('div', 'gs-panel-body gs-asset-empty');
           empty.appendChild(el('p', 'gs-empty', 'Nothing tracked for ' + asset.name + ' yet.'));
           if (state.canEdit) {
-            var pick = el('button', 'gs-btn gs-btn-primary gs-btn-sm', 'Choose upkeep');
+            var pick = el('button', 'gs-btn gs-btn-primary gs-btn-sm', asset.kind === 'person' ? 'Choose documents' : 'Choose upkeep');
             pick.type = 'button';
             pick.addEventListener('click', function () { openSetup(asset); });
             empty.appendChild(pick);
@@ -472,7 +511,7 @@
         var tools = el('span', 'gs-asset-tools');
         if (!state.canEdit) { foot.appendChild(tools); card.appendChild(foot); return card; }
         if (items.length) {
-          var add = el('button', 'gs-link-btn', state.adding[asset.id] ? 'Cancel' : '+ Add upkeep');
+          var add = el('button', 'gs-link-btn', state.adding[asset.id] ? 'Cancel' : asset.kind === 'person' ? '+ Add document' : '+ Add upkeep');
           add.type = 'button';
           add.addEventListener('click', function () { state.adding[asset.id] = !state.adding[asset.id]; state.open[asset.id] = true; renderAssets(); });
           tools.appendChild(add);
@@ -497,7 +536,7 @@
         box.textContent = '';
         state.assets.filter(function (a) { return state.filter === 'all' || a.usage === state.filter; })
           .forEach(function (a) { box.appendChild(assetCard(a)); });
-        if (!state.editingAsset) $('asset-panel-title').textContent = state.assets.length ? 'Add another home or vehicle' : 'Add a home or vehicle';
+        if (!state.editingAsset) $('asset-panel-title').textContent = state.assets.length ? 'Add another home, vehicle or person' : 'Add a home, vehicle or person';
         placeAssetPanel();
         // Duplicates made before 0026: say so once, plainly.
         var seen = {}, dups = [];
@@ -517,10 +556,16 @@
         state.setupFor = asset;
         var list = $('setup-list');
         list.textContent = '';
-        $('setup-title').textContent = 'What does ' + asset.name + ' need?';
-        $('setup-sub').textContent = asset.kind === 'vehicle'
+        var person = asset.kind === 'person';
+        $('setup-title').textContent = person ? 'Which documents does ' + asset.name + ' have?' : 'What does ' + asset.name + ' need?';
+        $('setup-sub').textContent = person
+          ? 'Pick each one and enter its expiry date from the document. Only the date is kept, never the number. A task appears well before each expires.'
+          : asset.kind === 'vehicle'
           ? 'Pick the upkeep that applies. Tasks appear a week before each job, and about a month before a renewal expires.'
           : 'Pick the upkeep that applies. A task appears on the household list a week before each one is due.';
+        $('setup-foot').textContent = person
+          ? 'No date to hand? Leave it empty: that one is skipped, and you can add it later.'
+          : 'Not sure when something was last done, or when it expires? Leave it on “not sure”: those are spread over the coming weeks.';
         var ic = $('setup-icon');
         ic.textContent = '';
         ic.appendChild(GS.shell.icon(kindIcon(asset)));
@@ -536,13 +581,20 @@
           main.appendChild(el('p', 'gs-task-title', c.title));
           main.appendChild(el('p', 'gs-task-meta', c.hint));
           li.appendChild(main);
-          var every = frequencySelect(c.every, 'How often: ' + c.title);
+          var every = frequencySelect(c.every, (c.exact ? 'Valid for: ' : 'How often: ') + c.title, c.exact ? H.termsFor(c) : null);
           every.dataset.role = 'every';
           li.appendChild(every);
-          var last = el('select', 'gs-input gs-upkeep-last');
-          (c.renewal ? H.expiryOptions() : H.LAST_DONE).forEach(function (o) { last.appendChild(new Option(o[1], o[0] == null ? '' : String(o[0]))); });
-          last.dataset.role = c.renewal ? 'expires' : 'last';
-          last.setAttribute('aria-label', (c.renewal ? 'Expires: ' : 'Last done: ') + c.title);
+          var last;
+          if (c.exact) {
+            last = dateInput(null, 'Expires: ' + c.title);
+            last.classList.add('gs-upkeep-last');
+            last.dataset.role = 'date';
+          } else {
+            last = el('select', 'gs-input gs-upkeep-last');
+            (c.renewal ? H.expiryOptions() : H.LAST_DONE).forEach(function (o) { last.appendChild(new Option(o[1], o[0] == null ? '' : String(o[0]))); });
+            last.dataset.role = c.renewal ? 'expires' : 'last';
+            last.setAttribute('aria-label', (c.renewal ? 'Expires: ' : 'Last done: ') + c.title);
+          }
           li.appendChild(last);
           box.addEventListener('change', function () { li.classList.toggle('gs-upkeep-off', !box.checked); updateStart(); });
           li.classList.toggle('gs-upkeep-off', !box.checked);
@@ -560,22 +612,26 @@
       }
       $('start-btn').addEventListener('click', async function () {
         var asset = state.setupFor;
-        var picks = [];
+        var picks = [], skipped = [];
         $('setup-list').querySelectorAll('li').forEach(function (li) {
           var box = li.querySelector('input[type=checkbox]');
           if (!box.checked) return;
           var c = H.findTemplate(box.dataset.key);
-          var sel = li.querySelector('[data-role=last], [data-role=expires]');
-          var pick = { key: c.key, title: c.title, everyDays: Number(li.querySelector('[data-role=every]').value), renewal: !!c.renewal, leadDays: c.lead };
-          if (sel.dataset.role === 'expires') pick.nextDue = sel.value || null;
+          var sel = li.querySelector('[data-role=last], [data-role=expires], [data-role=date]');
+          var pick = { key: c.key, title: c.title, everyDays: Number(li.querySelector('[data-role=every]').value), renewal: !!c.renewal, leadDays: c.lead,
+                       termFromRenewal: !!c.exact };
+          if (sel.dataset.role === 'date') { if (!sel.value) { skipped.push(c.title); return; } pick.nextDue = sel.value; }
+          else if (sel.dataset.role === 'expires') pick.nextDue = sel.value || null;
           else pick.daysAgo = sel.value === '' ? null : Number(sel.value);
           picks.push(pick);
         });
+        if (!picks.length) { show('Add the expiry date for ' + skipped.join(' and ') + ' first.', true); return; }
         $('start-btn').disabled = true;
         show('Setting up ' + asset.name + '…');
         try {
           await H.add(state.ctx.householdId, asset.id, picks);
-          show(asset.name + ' is set up. Tasks appear on the household list before each one is due.');
+          show(asset.name + ' is set up. Tasks appear on the household list before each one is due.' +
+            (skipped.length ? ' Skipped (no date yet): ' + skipped.join(', ') + '.' : ''));
           state.setupFor = null;
           $('setup-panel').hidden = true;
           $('asset-panel').hidden = false;
@@ -595,6 +651,7 @@
         $('as-usage-wrap').hidden = kind !== 'vehicle';
         if (kind !== 'vehicle') $('as-usage').value = 'personal';
         $('as-owner-wrap').hidden = kind !== 'vehicle' || $('as-usage').value === 'personal';
+        if (!state.editingAsset) $('as-btn').textContent = kind === 'person' ? 'Next: choose documents' : 'Next: choose upkeep';
       }
       $('kind').addEventListener('click', function (e) {
         var b = e.target.closest('.gs-seg-btn');
@@ -626,11 +683,12 @@
         $('as-owner').value = asset.owner_label || '';
         $('as-owner-wrap').hidden = asset.kind !== 'vehicle' || $('as-usage').value === 'personal';
         $('asset-panel-title').textContent = 'Edit ' + asset.name;
-        $('asset-panel-sub').textContent = 'Change its name or details. Its upkeep and history stay as they are.';
+        $('asset-panel-sub').textContent = asset.kind === 'person' ? 'Change their name or details. Their documents and history stay as they are.'
+          : 'Change its name or details. Its upkeep and history stay as they are.';
         $('as-btn').textContent = 'Save changes';
         $('as-cancel').hidden = false;
         $('as-remove').hidden = false;
-        $('as-remove').textContent = 'Remove ' + (asset.kind === 'vehicle' ? 'vehicle' : 'home');
+        $('as-remove').textContent = 'Remove ' + NOUN[asset.kind];
         checkDuplicate();
         $('asset-panel').hidden = false;
         placeAssetPanel();
@@ -648,7 +706,7 @@
         $('as-cancel').hidden = true;
         $('as-remove').hidden = true;
         $('asset-panel-sub').textContent = ADD_SUB;
-        $('asset-panel-title').textContent = state.assets.length ? 'Add another home or vehicle' : 'Add a home or vehicle';
+        $('asset-panel-title').textContent = state.assets.length ? 'Add another home, vehicle or person' : 'Add a home, vehicle or person';
         checkDuplicate();
         placeAssetPanel();
       }
@@ -662,8 +720,9 @@
         var asset = state.editingAsset;
         if (!asset) return;
         var n = state.items.filter(function (i) { return i.asset_id === asset.id; }).length;
-        var what = n ? ' and its ' + n + ' upkeep item' + (n === 1 ? '' : 's') : '';
-        if (!window.confirm('Remove ' + asset.name + what + '? Open upkeep tasks for it are removed too. Past activity stays in the log.')) return;
+        var what = !n ? '' : asset.kind === 'person' ? ' and their ' + n + ' document' + (n === 1 ? '' : 's')
+          : ' and its ' + n + ' upkeep item' + (n === 1 ? '' : 's');
+        if (!window.confirm('Remove ' + asset.name + what + '? Open tasks for ' + (asset.kind === 'person' ? 'them' : 'it') + ' are removed too. Past activity stays in the log.')) return;
         $('as-remove').disabled = true;
         try {
           await H.removeAsset(asset.id);

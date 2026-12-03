@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Dashboard · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261203a" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261203b" />
 </head>
 <body data-gs-shell="dashboard">
   <main class="gs-shell">
@@ -112,7 +112,7 @@
       <a class="gs-module" href="/modules/home/index.html">
         <span class="gs-module-top"><span class="gs-tile accent" data-gs-icon="wrench"></span><span id="home-pill" class="gs-pill">Not set up</span></span>
         <h3 class="gs-module-name">Home Genie</h3>
-        <p class="gs-module-desc">Upkeep for your homes and vehicles that turns into tasks, plus your vendors and staff.</p>
+        <p class="gs-module-desc">Upkeep for your homes and vehicles, the family’s passports and licenses, and your vendors and staff.</p>
         <span class="gs-module-cta">Open Home →</span>
       </a>
       <a class="gs-module" href="/modules/benefits/index.html">
@@ -130,14 +130,14 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261203a"></script>
-  <script src="/shared/js/gs-client.js?v=20261203a"></script>
-  <script src="/shared/js/gs-auth.js?v=20261203a"></script>
-  <script src="/shared/components/gs-shell.js?v=20261203a"></script>
-  <script src="/core/household/household.js?v=20261203a"></script>
-  <script src="/core/tasks/tasks.js?v=20261203a"></script>
-  <script src="/core/ai/ai-gateway.js?v=20261203a"></script>
-  <script src="/core/agents/agents.js?v=20261203a"></script>
+  <script src="/shared/js/app-config.js?v=20261203b"></script>
+  <script src="/shared/js/gs-client.js?v=20261203b"></script>
+  <script src="/shared/js/gs-auth.js?v=20261203b"></script>
+  <script src="/shared/components/gs-shell.js?v=20261203b"></script>
+  <script src="/core/household/household.js?v=20261203b"></script>
+  <script src="/core/tasks/tasks.js?v=20261203b"></script>
+  <script src="/core/ai/ai-gateway.js?v=20261203b"></script>
+  <script src="/core/agents/agents.js?v=20261203b"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -438,9 +438,11 @@
         var next = items[0];
         var assets = items.assets || [];
         var asset = assets.find(function (a) { return a.id === next.asset_id; });
-        var homes = assets.filter(function (a) { return a.kind === 'place'; }).length, cars = assets.length - homes;
+        function n(kind) { return assets.filter(function (a) { return a.kind === kind; }).length; }
+        var homes = n('place'), cars = n('vehicle'), people = n('person');
         var what = assets.length
-          ? [homes ? homes + (homes === 1 ? ' home' : ' homes') : '', cars ? cars + (cars === 1 ? ' vehicle' : ' vehicles') : ''].filter(Boolean).join(' · ')
+          ? [homes ? homes + (homes === 1 ? ' home' : ' homes') : '', cars ? cars + (cars === 1 ? ' vehicle' : ' vehicles') : '',
+             people ? people + (people === 1 ? ' person' : ' people') : ''].filter(Boolean).join(' · ')
           : items.length + ' tracked';
         var p = next.next_due.split('-');
         var when = new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });

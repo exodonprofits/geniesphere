@@ -94,8 +94,9 @@
     var it = db.home_maintenance_items.find(function (i) { return 'home:' + i.id === task.source_ref; });
     if (!it) return;
     var day = isoDay(new Date(task.completed_at));
-    var next = it.is_renewal ? plusDays(it.next_due, it.every_days) : plusDays(day, it.every_days);
-    while (it.is_renewal && next <= day) next = plusDays(next, it.every_days);
+    var fromExpiry = it.is_renewal && !it.term_from_renewal;   // 0028: a document's term restarts when renewed
+    var next = fromExpiry ? plusDays(it.next_due, it.every_days) : plusDays(day, it.every_days);
+    while (fromExpiry && next <= day) next = plusDays(next, it.every_days);
     it.last_done = day; it.next_due = next;
   }
   // Mirrors 0010's notify_task_assigned trigger.
