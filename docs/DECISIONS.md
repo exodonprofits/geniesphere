@@ -396,3 +396,28 @@ Also from the pass: the dashboard's quick-status `<aside>` became a labelled gro
 - **Renaming** a home or vehicle renames its open upkeep tasks ("Oil change · F-150").
 
 **Why a trigger and not a unique index:** On 2026-12-02 production already held duplicates (two "Main house", two of one car, each with its own upkeep). A unique index would not build, and deleting either one would lose upkeep history. The trigger checks only new writes, so the old pairs stay editable. The Home page flags them ("You have two of …"), and the owner renames one or removes the extra.
+
+## ADR-041 — Finance Genie: private card-credit suggestions
+
+**Decision:** The third Genie works from Benefits (ADR-027). Because Benefits is owner-private, its suggestions are private too. Migration 0027:
+
+- **`for_user_id`** on `household_suggestions`.
+  - A suggestion with it set is visible to, and decided by, only that person, whatever their role. Function: `gs_suggestion_visible`.
+  - Without it, a suggestion stays household-wide for owners and adults, as in 0025.
+  - A check constraint keeps every finance suggestion private and every other suggestion household-wide.
+- **What it finds:** only credits about to expire, using Benefits' own lead times: monthly 5 days, quarterly and half-yearly 15, yearly 30. Renewals stay private bell notifications. Owner decision, 2026-12-03.
+- **Where it runs:** in `gs-notify`, from 8 AM Chicago, using the same rules file as the Benefits page (`_shared/benefits-rules.js`). No SQL duplicates the Benefits rules.
+  - Each run upserts one suggestion per credit and period (dedupe `credit:<card>:<benefit>:<last day>`).
+  - It closes the owner's open ones that are no longer due as `resolved`: used up, or reminders turned off.
+  - `gs_agents_run` expires any whose last day has passed.
+- **Replaces the bell notification:** the suggestion takes the place of the bell notification for that credit, so there is one place to act. The card owner's own morning briefing still lists it.
+- **Buttons:**
+  - **I used it:** marks it approved and opens the card in Benefits (`#card-<id>`) to log the amount, which keeps realized-value figures honest.
+  - **Remind me in 2 days:** `snoozed_until`; the suggestion stays pending and is hidden until then.
+  - **Dismiss:** not using it this time.
+- **No household task is ever created,** because it would reveal the card.
+- **Counting:**
+  - The household Genies' cap of 8 counts only household-wide suggestions.
+  - The morning briefing counts household-wide suggestions plus the person's own, and skips snoozed ones.
+
+**Reason:** ADR-038 lists Finance as the next department. The owner-private rule of ADR-027 is part of the product promise ("only you see this"), so the inbox learned per-person visibility rather than bending the rule.

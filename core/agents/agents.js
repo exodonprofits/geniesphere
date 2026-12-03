@@ -11,6 +11,12 @@
  *   await GenieSphere.agents.dismiss(s)
  *   await GenieSphere.agents.draft(householdId, s)   -> { channel, subject, body, vendor, hrefFor(text) }  upkeep.book_vendor
  *   await GenieSphere.agents.sent(s)                 // the vendor message was copied or opened
+ *   await GenieSphere.agents.snooze(s)               // back in 2 days (0027)
+ *   GenieSphere.agents.benefitsLink(s)               finance.credit_expiring: the card in Benefits
+ *
+ * Finance Genie suggestions (0027, ADR-041) are private: only their person
+ * (for_user_id) sees them, whatever their role. The others are for owners and
+ * adults. RLS decides; this file only asks for what is visible and not snoozed.
  *   GenieSphere.agents.AGENTS                        { upkeep: { name, icon }, chores: { … } }
  *
  * suggestion: { id, agent, kind, title, detail, payload, created_at }
@@ -26,7 +32,8 @@
 
   var AGENTS = {
     upkeep: { name: 'Upkeep Genie', icon: 'wrench' },
-    chores: { name: 'Chores Genie', icon: 'list' }
+    chores: { name: 'Chores Genie', icon: 'list' },
+    finance: { name: 'Finance Genie', icon: 'card' }
   };
 
   async function decide(s, decision) {
@@ -54,8 +61,10 @@
     },
 
     async pending(householdId) {
-      return check(await db().from('household_suggestions').select('id, agent, kind, title, detail, payload, created_at')
-        .eq('household_id', householdId).eq('status', 'pending').order('created_at', { ascending: true }).limit(8)) || [];
+      return check(await db().from('household_suggestions').select('id, agent, kind, title, detail, payload, created_at, for_user_id')
+        .eq('household_id', householdId).eq('status', 'pending')
+        .or('snoozed_until.is.null,snoozed_until.lte.' + new Date().toISOString())
+        .order('created_at', { ascending: true }).limit(12)) || [];
     },
 
     async approve(householdId, s) {
@@ -113,6 +122,13 @@
       };
     },
 
-    async sent(s) { await decide(s, 'approved'); }
+    async sent(s) { await decide(s, 'approved'); },
+
+    async snooze(s) { await decide(s, 'snoozed'); },
+
+    benefitsLink: function (s) {
+      var id = s.payload && s.payload.cardId;
+      return '/modules/benefits/index.html' + (id ? '#card-' + id : '');
+    }
   };
 })();

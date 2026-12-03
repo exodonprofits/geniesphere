@@ -731,6 +731,8 @@
       state.data = await B.load();
       fillProducts();
       await reload();
+      // Links such as the Finance Genie's "I used it" land on the card (#card-<id>).
+      window.GenieSphere.shell.revealHash();
     } catch (err) {
       show(err.message || 'Could not load Benefits.', true);
       window.GenieSphere.shell.loadFailed();
