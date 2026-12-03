@@ -19,6 +19,8 @@
  *   GenieSphere.household.ended   {until} when the user's only access was as
  *                                 an adviser and it has ended, else null
  *   GenieSphere.household.ROLE_LABELS
+ *   GenieSphere.household.startView(householdId)   'chat' | 'browse' | null (ADR-045)
+ *   GenieSphere.household.setStartView(householdId, view)
  */
 (function () {
   window.GenieSphere = window.GenieSphere || {};
@@ -97,6 +99,27 @@
                 { onConflict: 'user_id' });
       if (error) throw error;
       cached = null;
+    },
+
+    // How this person likes GenieSphere to open (0030, ADR-045): 'chat' opens
+    // Genie, 'browse' the dashboard, null = not chosen yet. Own row only (RLS).
+    async startView(householdId) {
+      const session = await window.GenieSphere.auth.session();
+      if (!session) return null;
+      const { data, error } = await window.GenieSphere.getSupabase()
+        .from('household_member_prefs').select('start_view')
+        .eq('household_id', householdId).eq('user_id', session.user.id).maybeSingle();
+      if (error) throw error;
+      return (data && data.start_view) || null;
+    },
+    async setStartView(householdId, view) {
+      if (view !== 'chat' && view !== 'browse') throw new Error('Choose chat or browse.');
+      const session = await window.GenieSphere.auth.session();
+      if (!session) throw new Error('Please sign in again.');
+      const { error } = await window.GenieSphere.getSupabase().from('household_member_prefs')
+        .upsert({ household_id: householdId, user_id: session.user.id, start_view: view, updated_at: new Date().toISOString() },
+                { onConflict: 'household_id,user_id' });
+      if (error) throw error;
     },
 
     // People in a household, for member lists and "assign to" pickers.

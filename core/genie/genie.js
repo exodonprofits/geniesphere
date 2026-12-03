@@ -15,9 +15,14 @@
  *   { type: 'routine.add', title, kind, weekdays, monthDay, assignee?, schedule }   // ADR-035; adults only (RLS)
  *   { type: 'grocery.add', items: [{ name, quantity? }] }
  *   { type: 'draft', channel: 'text'|'email', to?, subject?, body }   // copied or opened, never sent
+ * Home (ADR-044); adding homes, vehicles, people and upkeep is for adults (RLS):
+ *   { type: 'home.asset.add', kind: 'place'|'vehicle'|'person', name, description?, business }
+ *   { type: 'home.item.add', assetId | assetName, assetKind, key?, title, everyDays?, renewal, expires?, lastDone? }
+ *   { type: 'home.item.done', itemId, title, assetName? }
+ *   { type: 'vendor.add', kind, name, trade?, company?, phone?, email? }   // only what the person typed
  *
- * Requires gs-client.js, core/ai/ai-gateway.js, core/tasks/tasks.js and
- * modules/grocery/grocery-api.js.
+ * Requires gs-client.js, core/ai/ai-gateway.js, core/tasks/tasks.js,
+ * modules/grocery/grocery-api.js and modules/home/home-api.js.
  */
 (function () {
   window.GenieSphere = window.GenieSphere || {};
@@ -29,6 +34,8 @@
     ['Assign', 'open tasks to someone in the household'],
     ['Repeat', 'chores on a schedule as routines, e.g. trash out every Tuesday'],
     ['Add', 'items to the grocery list'],
+    ['Track', 'homes, vehicles and family documents, with their upkeep and renewals'],
+    ['Save', 'vendors and staff you tell it about'],
     ['Draft', 'a text or email to a vendor; you send it yourself']
   ];
 
@@ -49,6 +56,17 @@
     return (members || []).find(function (m) {
       return memberName(m).toLowerCase() === n || String(m.email || '').toLowerCase() === n;
     }) || null;
+  }
+
+  // Adding to Home is for owners and adults (0012); say so instead of an RLS error.
+  async function adultsOnly(fn, what, name) {
+    try { return await fn(); }
+    catch (err) {
+      var m = String(err && err.message);
+      if (/row-level security|permission denied/i.test(m)) throw new Error('Only an adult in the household can add ' + what + '.');
+      if (name && /duplicate|unique/i.test(m)) throw new Error(window.GenieSphere.home.duplicateMessage(name));
+      throw err;
+    }
   }
 
   window.GenieSphere.genie = {
@@ -112,6 +130,40 @@
           throw err;
         }
         return { text: 'Routine added: ' + lowerFirst(GS.tasks.routineLabel(routine)) + (owner ? ' for ' + memberName(owner) : ''), undo: function () { return GS.tasks.stopRoutine(routine.id); } };
+      }
+      if (p.type === 'home.asset.add') {
+        var asset = await adultsOnly(function () {
+          return GS.home.addAsset(householdId, { kind: p.kind, name: p.name, description: p.description || '', usage: p.business ? 'business' : 'personal' });
+        }, 'homes, vehicles and people', p.name);
+        var noun = p.kind === 'vehicle' ? 'vehicle' : p.kind === 'person' ? 'person' : 'home';
+        return { text: 'Added ' + noun + ' “' + asset.name + '” to Home', undo: function () { return GS.home.removeAsset(asset.id); } };
+      }
+      if (p.type === 'home.item.add') {
+        var target = p.assetId ? { id: p.assetId, name: p.assetName } : null;
+        if (!target) {
+          target = GS.home.findDuplicate(await GS.home.listAssets(householdId), p.assetKind, p.assetName);
+          if (!target) throw new Error('Approve “' + p.assetName + '” above first.');
+        }
+        var t = p.key ? GS.home.findTemplate(p.key) : null;
+        var item = t
+          ? { key: t.key, title: t.title, everyDays: t.every, renewal: !!t.renewal, leadDays: t.lead, termFromRenewal: !!t.exact,
+              nextDue: p.expires || null, lastDone: p.expires ? null : p.lastDone || null }
+          : { key: null, title: p.title, everyDays: p.everyDays || 365, lastDone: p.lastDone || null };
+        var added = await adultsOnly(function () { return GS.home.add(householdId, target.id, [item]); }, 'upkeep and documents');
+        return { text: 'Added ' + item.title + ' · ' + target.name, undo: function () { return GS.home.remove(added[0].id); } };
+      }
+      if (p.type === 'home.item.done') {
+        var items = await GS.home.list(householdId);
+        var it = items.find(function (x) { return x.id === p.itemId; });
+        if (!it) throw new Error('That’s no longer on the Home list.');
+        var before = it.next_due;
+        await GS.home.markDone(it);
+        return { text: 'Done. Next one ' + short(new Date(GS.home.nextAfterDone(it) + 'T12:00:00')),
+          undo: function () { return GS.home.update(it.id, { nextDue: before }); } };
+      }
+      if (p.type === 'vendor.add') {
+        var v = await GS.home.saveVendor(householdId, { kind: p.kind, name: p.name, trade: p.trade, company: p.company, phone: p.phone, email: p.email });
+        return { text: 'Saved ' + v.name + ' under Vendors & staff', undo: function () { return GS.home.removeVendor(v.id); } };
       }
       if (p.type === 'grocery.add') {
         var res = await GS.grocery.addItems(householdId, p.items || []);

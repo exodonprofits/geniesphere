@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Settings · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261203c" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261203e" />
 </head>
 <body data-gs-shell="settings">
   <main class="gs-shell">
@@ -31,6 +31,23 @@
         <span id="member-count" class="gs-pill gs-pill-lg">…</span>
       </div>
       <ul id="members" class="gs-list gs-panel-body gs-people"></ul>
+    </section>
+
+    <!-- How GenieSphere opens, per person (ADR-045); not for advisers -->
+    <section id="start-panel" class="gs-panel" hidden>
+      <div class="gs-panel-head">
+        <div class="gs-panel-head-left">
+          <span class="gs-panel-icon" data-gs-icon="sparkle"></span>
+          <div>
+            <h2 class="gs-panel-title">How GenieSphere opens</h2>
+            <p class="gs-panel-sub">Just for you. Chat opens Genie, where you say what you need; Browse opens the dashboard and pages.</p>
+          </div>
+        </div>
+        <div class="gs-seg gs-seg-inline" role="group" aria-label="How GenieSphere opens">
+          <button id="start-chat" class="gs-seg-btn" type="button" aria-pressed="false">Chat</button>
+          <button id="start-browse" class="gs-seg-btn" type="button" aria-pressed="false">Browse</button>
+        </div>
+      </div>
     </section>
 
     <!-- Invite (owner only) -->
@@ -130,13 +147,13 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261203c"></script>
-  <script src="/shared/js/gs-client.js?v=20261203c"></script>
-  <script src="/shared/js/gs-auth.js?v=20261203c"></script>
-  <script src="/shared/components/gs-shell.js?v=20261203c"></script>
-  <script src="/core/household/household.js?v=20261203c"></script>
-  <script src="/core/household/invites.js?v=20261203c"></script>
-  <script src="/core/activity/activity.js?v=20261203c"></script>
+  <script src="/shared/js/app-config.js?v=20261203e"></script>
+  <script src="/shared/js/gs-client.js?v=20261203e"></script>
+  <script src="/shared/js/gs-auth.js?v=20261203e"></script>
+  <script src="/shared/components/gs-shell.js?v=20261203e"></script>
+  <script src="/core/household/household.js?v=20261203e"></script>
+  <script src="/core/household/invites.js?v=20261203e"></script>
+  <script src="/core/activity/activity.js?v=20261203e"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -478,6 +495,30 @@
         });
       }
 
+      // How GenieSphere opens (ADR-045). Not chosen yet reads as Browse.
+      async function loadStartView(ctx) {
+        var view = await GS.household.startView(ctx.householdId);
+        var buttons = { chat: $('start-chat'), browse: $('start-browse') };
+        function mark(v) { Object.keys(buttons).forEach(function (k) { buttons[k].setAttribute('aria-pressed', String(k === v)); }); }
+        mark(view || 'browse');
+        Object.keys(buttons).forEach(function (k) {
+          buttons[k].addEventListener('click', async function () {
+            if (buttons[k].getAttribute('aria-pressed') === 'true' && view) return;
+            buttons.chat.disabled = buttons.browse.disabled = true;
+            try {
+              await GS.household.setStartView(ctx.householdId, k);
+              view = k; mark(k);
+              show(k === 'chat' ? 'GenieSphere will open in Genie chat.' : 'GenieSphere will open on the dashboard.');
+            } catch (err) {
+              show(err.message, true);
+            } finally {
+              buttons.chat.disabled = buttons.browse.disabled = false;
+            }
+          });
+        });
+        $('start-panel').hidden = false;
+      }
+
       (async function init() {
         try {
           var session = await GS.auth.requireSession();
@@ -490,6 +531,7 @@
           var isOwner = ctx.role === 'owner';
           $('invite-panel').hidden = !isOwner;
           $('member-note').hidden = isOwner;
+          if (!GS.household.isAdviser(ctx)) loadStartView(ctx).catch(function () { /* optional */ });
           await loadMembers();
           if (isOwner) await loadPending();
           GS.shell.revealHash();

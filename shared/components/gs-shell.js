@@ -24,6 +24,7 @@
     ['ai', '/core/ai/ai-gateway.js'],
     ['tasks', '/core/tasks/tasks.js'],
     ['grocery', '/modules/grocery/grocery-api.js'],
+    ['home', '/modules/home/home-api.js'],
     ['genie', '/core/genie/genie.js'],
     ['genieChat', '/core/genie/genie-chat.js']
   ];
@@ -203,7 +204,7 @@
   function mount(active) {
     if (document.querySelector('.gs-topbar')) return;
 
-    var brand = el('a', { href: '/core/dashboard/index.html', class: 'gs-topbar-brand', 'aria-label': 'GenieSphere dashboard' }, [
+    var brand = el('a', { href: '/core/dashboard/index.html?start=1', class: 'gs-topbar-brand', 'aria-label': 'GenieSphere home' }, [
       el('img', { src: '/shared/assets/logo/geniesphere_logo_name.png', alt: 'GenieSphere', width: '146', height: '36' })
     ]);
     var topNav = el('nav', { class: 'gs-topnav', 'aria-label': 'Main' });

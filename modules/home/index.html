@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Home upkeep · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261203c" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261203e" />
 </head>
 <body data-gs-shell="home">
   <main class="gs-shell">
@@ -132,12 +132,12 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261203c"></script>
-  <script src="/shared/js/gs-client.js?v=20261203c"></script>
-  <script src="/shared/js/gs-auth.js?v=20261203c"></script>
-  <script src="/shared/components/gs-shell.js?v=20261203c"></script>
-  <script src="/core/household/household.js?v=20261203c"></script>
-  <script src="/modules/home/home-api.js?v=20261203c"></script>
+  <script src="/shared/js/app-config.js?v=20261203e"></script>
+  <script src="/shared/js/gs-client.js?v=20261203e"></script>
+  <script src="/shared/js/gs-auth.js?v=20261203e"></script>
+  <script src="/shared/components/gs-shell.js?v=20261203e"></script>
+  <script src="/core/household/household.js?v=20261203e"></script>
+  <script src="/modules/home/home-api.js?v=20261203e"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -813,6 +813,10 @@
           $('vendor-foot').hidden = state.readOnly;
           await load();
           GS.shell.revealHash();
+          // Genie added or changed something from the floating chat (ADR-044).
+          window.addEventListener('gs:data-changed', function (e) {
+            if (e.detail && e.detail.kind === 'home') load().catch(function (err) { show(err.message, true); });
+          });
         } catch (err) {
           show(err.message || 'Could not load Home Genie.', true);
           GS.shell.loadFailed();

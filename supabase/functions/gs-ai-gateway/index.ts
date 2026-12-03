@@ -22,6 +22,9 @@
 //                       (prompt ported from the n8n "Meal Planner" workflow)
 //   genie.chat          Genie assistant: answer + proposals the person
 //                       approves in the browser (ADR-022). Quick, not streamed.
+//                       Home actions (ADR-044): add homes, vehicles and
+//                       people, upkeep and documents (expiry date only),
+//                       mark upkeep done, add vendors.
 //   nutrition.photo_estimate  calories and macros from one meal photo, as
 //                       ranges, with household allergen flags (ADR-025). The
 //                       photo is never stored or logged.
@@ -406,6 +409,33 @@ interface GenieCtx {
   groceryNames: Set<string>;
   routineTitles: Set<string>;
   text: string;
+  // Home (ADR-044). Optional so older callers and tests still work.
+  assets?: { ref: string; id: string; kind: string; name: string }[];
+  upkeep?: { ref: string; id: string; title: string; assetId: string | null; due: string; renewal: boolean }[];
+  vendorNames?: Set<string>;
+  lastUser?: string;
+}
+
+// Home catalog keys Genie may use (mirrors modules/home/home-api.js; the
+// browser takes title, term and lead time from its own catalog).
+const HOME_KEYS: Record<string, Record<string, string>> = {
+  place: { hvac_filter: "Replace HVAC air filter", smoke_test: "Test smoke and CO alarms", smoke_batteries: "Replace smoke and CO alarm batteries",
+    furnace_service: "Furnace service", ac_service: "AC service", gutters: "Clean gutters", water_heater: "Flush water heater",
+    dryer_vent: "Clean dryer vent", fridge_filter: "Replace fridge water filter", sump_pump: "Test sump pump",
+    dishwasher_filter: "Clean dishwasher filter", outdoor_faucets: "Winterize outdoor faucets", home_insurance: "Home insurance renewal" },
+  vehicle: { oil_change: "Oil change", tire_rotation: "Rotate tires", engine_air_filter: "Replace engine air filter",
+    cabin_filter: "Replace cabin air filter", wipers: "Replace wiper blades", brake_check: "Brake inspection", battery_test: "Test the battery",
+    registration: "Registration / plate sticker", insurance: "Insurance renewal", emissions: "Emissions test" },
+  person: { passport: "Passport", drivers_license: "Driver’s license", global_entry: "Global Entry", tsa_precheck: "TSA PreCheck" },
+};
+const HOME_RENEWALS = new Set(["home_insurance", "registration", "insurance", "emissions", "passport", "drivers_license", "global_entry", "tsa_precheck"]);
+// Same rule as the database (gs_asset_key, 0026): no case, spaces or punctuation.
+function assetKey(s: string): string {
+  return String(s || "").toLowerCase().replace(/[\s._,'"\/()-]+/g, "");
+}
+// Never-store (CLAUDE.md): document, card, license or account numbers.
+function looksLikeNumber(s: string): boolean {
+  return /[0-9]{7,}/.test(s.replace(/[\s-]/g, "")) || /\b(?=[A-Z0-9]*[0-9])(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,17}\b/i.test(s);
 }
 
 // Routines (ADR-035): weekdays 0 = Sunday … 6 = Saturday; month_day 0 = last day.
@@ -465,9 +495,9 @@ async function genieContext(admin: any, householdId: string, today: string): Pro
     admin.from("household_members").select("user_id, display_name, email").eq("household_id", householdId).order("created_at"),
     admin.from("household_tasks").select("id, title, due_at, assigned_to").eq("household_id", householdId)
       .is("completed_at", null).order("due_at", { ascending: true, nullsFirst: false }).limit(60),
-    admin.from("household_assets").select("id, kind, name, usage, owner_label").eq("household_id", householdId).eq("active", true).limit(20),
-    admin.from("home_maintenance_items").select("title, next_due, every_days, asset_id, vendor_id").eq("household_id", householdId)
-      .eq("active", true).order("next_due").limit(40),
+    admin.from("household_assets").select("id, kind, name, usage, owner_label").eq("household_id", householdId).eq("active", true).order("created_at").limit(40),
+    admin.from("home_maintenance_items").select("id, title, next_due, every_days, asset_id, vendor_id, is_renewal").eq("household_id", householdId)
+      .eq("active", true).order("next_due").limit(60),
     admin.from("shopping_lists").select("id").eq("household_id", householdId).is("archived_at", null),
     admin.from("household_meal_plans").select("week_start, plan").eq("household_id", householdId)
       .gte("week_start", weekAgo).order("week_start", { ascending: false }).limit(1),
@@ -487,6 +517,14 @@ async function genieContext(admin: any, householdId: string, today: string): Pro
   }));
   const assetName: Record<string, string> = {};
   for (const a of assets.data || []) assetName[a.id] = str(a.name, 60);
+  const assetRows = (assets.data || []).map((a: any, i: number) => ({ ref: "H" + (i + 1), id: a.id, kind: a.kind, name: str(a.name, 60) }));
+  const assetRef: Record<string, string> = {};
+  for (const a of assetRows) assetRef[a.id] = a.ref;
+  const upkeepRows = (upkeep.data || []).map((u: any, i: number) => ({
+    ref: "U" + (i + 1), id: u.id, title: str(u.title, 120), assetId: u.asset_id || null, due: String(u.next_due), renewal: !!u.is_renewal,
+  }));
+  // Missions in progress (0029, ADR-043): where each stands, no figures.
+  const { data: missionRows } = await admin.from("household_missions").select("due_date, data").eq("household_id", householdId).eq("status", "active").limit(5);
 
   const listIds = (lists.data || []).map((l: any) => l.id);
   let grocery: { name: string; quantity: string }[] = [];
@@ -502,10 +540,14 @@ async function genieContext(admin: any, householdId: string, today: string): Pro
   out.push(`Household members: ${members.map((m: any) => m.name).join(", ") || "none"}.`);
   out.push(`Open tasks (ref | title | due | assigned to):\n` +
     (taskRows.length ? taskRows.map((t: any) => `${t.ref} | ${t.title} | ${t.due || "no date"} | ${t.who || "unassigned"}`).join("\n") : "none"));
-  out.push(`Homes and vehicles:\n` + ((assets.data || []).length ? (assets.data || []).map((a: any) =>
-    `- ${a.kind}: ${str(a.name, 60)}${a.kind === "vehicle" && a.usage === "business" ? " (business" + (a.owner_label ? ", " + str(a.owner_label, 60) : "") + ")" : ""}`).join("\n") : "none"));
-  out.push(`Upkeep schedule (title | next due | repeats | for | done by):\n` + ((upkeep.data || []).length ? (upkeep.data || []).map((u: any) =>
-    `- ${str(u.title, 120)} | ${u.next_due} | every ${u.every_days} days | ${(u.asset_id && assetName[u.asset_id]) || "household"} | ${(u.vendor_id && vendorName[u.vendor_id]) || "not set"}`).join("\n") : "none"));
+  out.push(`Homes, vehicles and people (ref | kind | name). People are family members whose documents (passport, license) are tracked:\n` + (assetRows.length ? (assets.data || []).map((a: any, i: number) =>
+    `- ${assetRows[i].ref} | ${a.kind === "place" ? "home" : a.kind} | ${str(a.name, 60)}${a.kind === "vehicle" && a.usage === "business" ? " (business" + (a.owner_label ? ", " + str(a.owner_label, 60) : "") + ")" : ""}`).join("\n") : "none"));
+  out.push(`Upkeep, renewals and documents (ref | title | next due, or expiry for renewals and documents | repeats | for | done by):\n` + ((upkeep.data || []).length ? (upkeep.data || []).map((u: any, i: number) =>
+    `- ${upkeepRows[i].ref} | ${str(u.title, 120)} | ${u.is_renewal ? "expires " : ""}${u.next_due} | every ${u.every_days} days | ${(u.asset_id && assetName[u.asset_id]) || "household"} | ${(u.vendor_id && vendorName[u.vendor_id]) || "not set"}`).join("\n") : "none"));
+  out.push(`Missions in progress: ` + ((missionRows || []).length ? (missionRows || []).map((m: any) => {
+    const reqs = Array.isArray(m?.data?.requests) ? m.data.requests : [];
+    return `car insurance renewal (renews ${m.due_date}): ${reqs.filter((r: any) => r?.sentAt).length} of ${reqs.length} requests sent, ${reqs.filter((r: any) => r?.quote).length} quotes in; open it from the dashboard`;
+  }).join("; ") : "none"));
   out.push(`Routines (repeating chores; each keeps one open task) (title | schedule | assigned to | next due):\n` + ((routines.data || []).length ? (routines.data || []).map((r: any) =>
     `- ${str(r.title, 120)} | ${routineLabel(r.kind, r.weekdays, r.month_day)} | ${nameOf(r.assigned_to) || "anyone"} | ${r.next_due}`).join("\n") : "none"));
   out.push(`Vendors and staff (name | trade or role):\n` + ((vendors.data || []).length ? (vendors.data || []).map((v: any) =>
@@ -517,11 +559,12 @@ async function genieContext(admin: any, householdId: string, today: string): Pro
     `- ${str(d?.label, 12)}: ` + (Array.isArray(d?.meals) ? d.meals : []).slice(0, 4).map((m: any) => `${str(m?.mealType, 12)} ${str(m?.title, 80)}`).join("; ")).join("\n") : "none saved"));
 
   return { today, members, tasks: taskRows, groceryNames: new Set(grocery.map((g) => normKey(g.name))),
-    routineTitles: new Set((routines.data || []).map((r: any) => normKey(str(r.title, 120)))), text: out.join("\n\n") };
+    routineTitles: new Set((routines.data || []).map((r: any) => normKey(str(r.title, 120)))), text: out.join("\n\n"),
+    assets: assetRows, upkeep: upkeepRows, vendorNames: new Set((vendors.data || []).map((v: any) => normKey(str(v.name, 80)))) };
 }
 
 function geniePrompt(ctx: GenieCtx): string {
-  return `You are Genie, the assistant inside GenieSphere, a private app for one household. You help the household run the home: tasks, chores and who does them, home and vehicle upkeep, groceries and meals.
+  return `You are Genie, the assistant inside GenieSphere, a private app for one household. You help the household run the home: tasks, chores and who does them, home and vehicle upkeep, renewals and family documents, vendors and staff, groceries and meals.
 
 What you can do: answer from the household data below, and propose actions. The app shows each proposal as a card; a person must tap Approve before anything changes. You never change anything yourself.
 
@@ -531,14 +574,27 @@ Proposal types (the only ones allowed):
 - {"type":"routine.add","title":"short imperative title","kind":"daily|weekly|biweekly|monthly","weekdays":["Mon","Thu"],"monthDay":1,"assignee":"member name or null"}   (a chore that repeats; weekdays for weekly/biweekly only, monthDay 1-28 or 0 for the last day for monthly only)
 - {"type":"grocery.add","items":[{"name":"item","quantity":"amount or empty"}]}
 - {"type":"draft","channel":"text|email","to":"who: a vendor or staff name from the list, or e.g. 'the plumber' (no phone numbers or emails)","subject":"email only","body":"the message"}   (the person copies it and sends it themselves)
+- {"type":"home.asset.add","kind":"home|vehicle|person","name":"short name, e.g. Lake house, F-150, Lan","description":"vehicle year/make/model or empty","business":false}
+- {"type":"home.item.add","asset":"H2, or the name of a home/vehicle/person you propose in this same reply","key":"catalog key or null","title":"only when key is null","everyDays":90,"expires":"YYYY-MM-DD or null","lastDone":"YYYY-MM-DD or null"}
+- {"type":"home.item.done","ref":"U4"}   (mark upkeep or a renewal done today; the next one is scheduled)
+- {"type":"vendor.add","kind":"vendor|staff","name":"name","trade":"e.g. Plumber, Insurance agent, Housekeeper","company":"or empty","phone":"only if the person typed it","email":"only if the person typed it"}
+
+Home catalog keys (use the key; the app knows the schedule):
+- home: ${Object.keys(HOME_KEYS.place).join(", ")}
+- vehicle: ${Object.keys(HOME_KEYS.vehicle).join(", ")}
+- person (documents): ${Object.keys(HOME_KEYS.person).join(", ")}
 
 Rules:
 - Before proposing task.add, check the open tasks. If a matching task already exists, do not add it again: mention it by title and, if useful, propose task.assign for it.
 - When something should repeat ("every Tuesday", "each month"), propose routine.add, not task.add. Check the routines first and don't add one that already exists. You can't change or stop a routine: say it's done under Tasks, Routines.
 - Use only member names from the list. Use dates on or after today. Vendors and staff are not members: never assign them tasks; address drafts to them by name. Keep proposals to what was asked; at most ${GENIE_MAX_PROPOSALS}.
 - Do not add grocery items that are already on the list.
+- Homes, vehicles, people: check the list first and use its ref; never add one that exists. A person is added only to track their documents.
+- Documents (passport, license, Global Entry, PreCheck) need the exact expiry date from the document: if the person didn't give it, ask for it instead of proposing. Store only the date: never a document, license, policy, VIN or account number. If the person types one, say you left it out.
+- Renewals (registration, insurance) take "expires" when known. Other upkeep takes "lastDone" when the person says when it was last done.
+- Vendors: never invent a phone or email; include them only if the person typed them. Never store door, gate or alarm codes.
 - Never claim you did something: you only suggest. Say "Tap Approve to add it" style wording when you propose.
-- You cannot pay, book, buy, call, text, email or contact anyone. If asked, say so briefly and offer a draft or a task instead.
+- You cannot pay, book, buy, call, text, email or contact anyone, or start a mission (missions start from the dashboard). If asked, say so briefly and offer a draft or a task instead.
 - Do not give medical, legal, tax or investment advice; suggest asking a professional and offer a task to do so.
 - Never ask for or repeat bank or card numbers, passwords, SSNs, alarm or door codes, or medical details. If the person shares one, tell them not to store it here.
 - If the data doesn't answer the question, say so plainly. Don't invent tasks, dates, vendors or prices.
@@ -569,6 +625,9 @@ function cleanGenieAnswer(raw: any, ctx: GenieCtx) {
   const lastDay = addDays(ctx.today, 730);
   const proposals: Record<string, unknown>[] = [];
   const dropped: string[] = [];
+  const assets = ctx.assets || [];
+  const upkeep = ctx.upkeep || [];
+  const newAssets: { kind: string; name: string }[] = [];
   for (const p of (Array.isArray(raw?.proposals) ? raw.proposals : []).slice(0, 8)) {
     if (proposals.length >= GENIE_MAX_PROPOSALS) break;
     const type = String(p?.type || "");
@@ -615,6 +674,55 @@ function cleanGenieAnswer(raw: any, ctx: GenieCtx) {
         });
       if (!items.length) { dropped.push("grocery.add:empty"); continue; }
       proposals.push({ type, items });
+    } else if (type === "home.asset.add") {
+      const kind = p.kind === "vehicle" ? "vehicle" : p.kind === "person" ? "person" : p.kind === "home" || p.kind === "place" ? "place" : "";
+      const name = str(p.name, 60);
+      if (!kind || !name || looksLikeNumber(name)) { dropped.push("home.asset.add:invalid"); continue; }
+      const k = assetKey(name);
+      if (assets.some((a) => a.kind === kind && assetKey(a.name) === k) || newAssets.some((a) => a.kind === kind && assetKey(a.name) === k)) {
+        dropped.push("home.asset.add:duplicate"); continue;
+      }
+      const description = kind === "vehicle" ? str(p.description, 80) : "";
+      if (description && looksLikeNumber(description)) { dropped.push("home.asset.add:number"); continue; }
+      newAssets.push({ kind, name });
+      proposals.push({ type, kind, name, description: description || null, business: kind === "vehicle" && p.business === true });
+    } else if (type === "home.item.add") {
+      const ref = str(p.asset, 60);
+      const existing = assets.find((a) => a.ref === ref.toUpperCase()) || assets.find((a) => assetKey(a.name) === assetKey(ref));
+      const pending = existing ? null : newAssets.find((a) => assetKey(a.name) === assetKey(ref));
+      const kind = existing ? existing.kind : pending ? pending.kind : "";
+      if (!kind) { dropped.push("home.item.add:asset"); continue; }
+      const keys = HOME_KEYS[kind] || {};
+      const key = typeof p.key === "string" && Object.hasOwn(keys, p.key) ? p.key : null;
+      const expires = isoDay(p.expires);
+      if (kind === "person" && (!key || !expires)) { dropped.push("home.item.add:document"); continue; }
+      const title = key ? keys[key] : str(p.title, 120);
+      if (!title || looksLikeNumber(title)) { dropped.push("home.item.add:invalid"); continue; }
+      if (existing && upkeep.some((u) => u.assetId === existing.id && normKey(u.title) === normKey(title))) { dropped.push("home.item.add:duplicate"); continue; }
+      const lastDone = isoDay(p.lastDone);
+      const every = key ? null : int(p.everyDays, 7, 3650, 365);
+      proposals.push({ type, assetId: existing ? existing.id : null, assetName: existing ? existing.name : pending!.name, assetKind: kind, key, title,
+        everyDays: every, renewal: key ? HOME_RENEWALS.has(key) : false,
+        expires: expires && expires >= ctx.today && expires <= addDays(ctx.today, 3650) ? expires : null,
+        lastDone: lastDone && lastDone <= ctx.today ? lastDone : null });
+    } else if (type === "home.item.done") {
+      const u = upkeep.find((x) => x.ref === String(p.ref || "").toUpperCase());
+      if (!u) { dropped.push("home.item.done:unknown"); continue; }
+      if (proposals.some((x) => x.type === type && x.itemId === u.id)) { dropped.push("home.item.done:duplicate"); continue; }
+      const a = assets.find((x) => x.id === u.assetId);
+      proposals.push({ type, itemId: u.id, title: u.title, assetName: a ? a.name : null, renewal: u.renewal });
+    } else if (type === "vendor.add") {
+      const name = str(p.name, 80);
+      if (!name || looksLikeNumber(name)) { dropped.push("vendor.add:invalid"); continue; }
+      if ((ctx.vendorNames || new Set()).has(normKey(name))) { dropped.push("vendor.add:duplicate"); continue; }
+      const typed = (ctx.lastUser || "").toLowerCase();
+      const digitsOf = (v: string) => v.replace(/[^0-9]/g, "");
+      let phone = str(p.phone, 30);
+      if (phone && (!/^[0-9+(). x-]{7,30}$/.test(phone) || digitsOf(phone).length < 7 || !digitsOf(typed).includes(digitsOf(phone.split(/x/i)[0])))) phone = "";
+      let email = str(p.email, 254).toLowerCase();
+      if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !typed.includes(email))) email = "";
+      proposals.push({ type, kind: p.kind === "staff" ? "staff" : "vendor", name, trade: str(p.trade, 40) || null, company: str(p.company, 80) || null,
+        phone: phone || null, email: email || null });
     } else if (type === "draft") {
       const body = lines(p.body, 1500);
       if (!body) { dropped.push("draft:empty"); continue; }
@@ -633,6 +741,7 @@ async function genieChat(admin: any, openaiKey: string, householdId: string, inp
     return { ok: false, error: "Ask Genie a question first." };
   }
   const ctx = await genieContext(admin, householdId, genieToday(input.today));
+  ctx.lastUser = messages[messages.length - 1].content;
   const started = Date.now();
   const res = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",

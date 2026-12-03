@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs migrations 0013-0029 and their RLS/guard tests on a throwaway local Postgres.
+# Runs migrations 0013-0030 and their RLS/guard tests on a throwaway local Postgres.
 # Usage: tests/db/run.sh   (needs Postgres 16 binaries; runs as user postgres)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -34,6 +34,7 @@ psql_run -f "$repo/supabase/migrations/0026_home_assets_edit.sql" 2>&1 | { grep 
 psql_run -f "$repo/supabase/migrations/0027_finance_genie.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
 psql_run -f "$repo/supabase/migrations/0028_family_documents.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
 psql_run -f "$repo/supabase/migrations/0029_insurance_mission.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
+psql_run -f "$repo/supabase/migrations/0030_start_view.sql" 2>&1 | { grep -v "does not exist, skipping" || true; }
 psql_run -o /dev/null -f "$here/benefits_rls.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
 psql_run -o /dev/null -f "$here/advisers_rls.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
 psql_run -o /dev/null -f "$here/vendors_activity.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
@@ -45,4 +46,5 @@ psql_run -o /dev/null -f "$here/assets_edit.sql" 2>&1 | sed -n -e "s/.*NOTICE:  
 psql_run -o /dev/null -f "$here/finance_genie.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
 psql_run -o /dev/null -f "$here/family_documents.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
 psql_run -o /dev/null -f "$here/insurance_mission.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
+psql_run -o /dev/null -f "$here/start_view.sql" 2>&1 | sed -n -e "s/.*NOTICE:  //p" -e "/ERROR/p"
 echo "DB tests: PASS"

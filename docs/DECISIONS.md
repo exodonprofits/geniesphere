@@ -452,3 +452,36 @@ Also from the pass: the dashboard's quick-status `<aside>` became a labelled gro
 - **Not built:** sending email, reading the inbox for replies, binding or cancelling a policy, any advice on which policy to choose (CLAUDE.md: no concierge, no advice).
 
 **Reason:** The owner picked option 1 and approved drafts sent from their own Mail. A mission is the step from "remind me" to "do the legwork with me" while every outbound message and the final choice stay with the person.
+
+## ADR-044 — Chat-first, step 1: Genie gets Home actions
+
+**Decision:** Genie can now act on Home from chat, not only tasks, routines and groceries. It is step 1 of making chat the main way in, with the pages kept as the record. Owner direction: "can user just chat and geniesphere will help them do or plan?"
+
+- **New proposal types**, all on the existing propose → Approve → Undo cards:
+  - `home.asset.add`: a home, vehicle (with year/make/model and business use) or person.
+  - `home.item.add`: upkeep from the Home catalog by key, or custom upkeep. Renewals take an expiry date. Documents (passport, license, Global Entry, PreCheck) require the exact expiry date.
+  - `home.item.done`: marks upkeep or a renewal done; the next one is scheduled.
+  - `vendor.add`: name, trade, company, and phone or email only if the person typed them.
+- **Validated on the server** (`cleanGenieAnswer`):
+  - known refs only, no duplicate names or upkeep;
+  - catalog keys mirror `home-api.js`, and the browser takes titles, terms and lead times from its own catalog;
+  - a phone or email the model invented is dropped;
+  - anything that looks like a document, VIN or account number is refused (never-store).
+- **Approved in the browser** with the person's own permissions: adding to Home is for owners and adults (RLS 0012); assistants can mark upkeep done and add vendors. A renewal for a vehicle proposed in the same reply waits until the vehicle is approved.
+- **Genie reads more:** homes, vehicles and people with refs, renewal and document expiry dates, and missions in progress. It still never sees vendor phones, emails or notes from the database.
+- **Not in this step:** starting missions from chat (they start from the dashboard), editing or removing Home items, outside channels (SMS/email). Step 2 is a chat box on the dashboard; step 3 (texting Genie) stays VALIDATE FIRST.
+
+**Reason:** Typing "Lan's passport expires April 2, 2031" is faster than three form screens on a phone, and the approve card keeps the person in control. Reusing the existing actions and permissions meant no migration and no new service.
+
+## ADR-045 — Chat or browse: each person picks how GenieSphere opens
+
+**Decision:** Each person chooses whether GenieSphere opens in Genie chat or on the dashboard. Owner direction: "give user option: chat option or traditional way browse the site".
+
+- **Stored per person, per household:** `household_member_prefs.start_view` (0030), `'chat'` or `'browse'`; null means not chosen yet. Same own-row RLS as the setup checklist (0023): nobody sets it for someone else. Read and written only through `GS.household.startView` / `setStartView`.
+- **Asked once:** the dashboard shows "How do you want to use GenieSphere?" until the person picks. Picking Chat opens Genie right away.
+- **Where it applies:** only the way in. Login (no `?next=`) and the logo go to `/core/dashboard/index.html?start=1`; with `chat` the dashboard replaces itself with `/core/genie/index.html`. The Dashboard nav item and Genie's "Browse the pages" button always open the dashboard, so nobody is locked into chat.
+- **Changeable** in Settings → "How GenieSphere opens" (Chat / Browse).
+- **Genie page puts the chat first**, above "This week", so chat people land on the conversation, not a task list.
+- **Advisers** never see it: they have no Genie and the shell sends them to Tasks.
+
+**Reason:** Some people want to just type; others want to see the lists. One small column and a redirect give both without a second app shell. Kept in the database rather than the browser so the choice follows the person across phone and laptop. The step 2 "Ask Genie" bar on the dashboard was dropped: the floating Genie button already does that job.
