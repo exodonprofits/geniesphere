@@ -437,3 +437,18 @@ Also from the pass: the dashboard's quick-status `<aside>` became a labelled gro
 - **No new module and no new Genie.** Documents are household upkeep (ADR-038, Household department). Advisers with the homes toggle (ADR-029) see people and expiry dates, as they see homes and vehicles.
 
 **Reason:** The owner asked for the next build; option 1 (renewals) turned out to be mostly built for vehicles already. What was missing is the people side: an expired passport or license is the classic missed trip in a busy family, and it needs months of notice rather than a week. Reusing the renewal machinery kept it to one small migration and no new service.
+
+## ADR-043 — Insurance Genie: car insurance renewal mission
+
+**Decision:** The first multi-step "mission": shop the car insurance before it renews. Migration 0029, page `/core/agents/mission.html`, helpers `core/agents/missions.js`.
+
+- **Trigger:** daily (pg_cron `missions-run`, 10:42 UTC) and when the dashboard opens, `gs_missions_scan` looks for active vehicle insurance renewals due in 7–45 days. Cars renewing the same day are one policy and one mission. It leaves an Insurance Genie suggestion; nothing starts until an owner or adult taps **Start mission**.
+- **Four steps, one record** (`household_missions`, owners and adults only; `data` is the only column the browser may change, and only while active):
+  1. **Quote packet:** vehicles, drivers (adults ticked), current insurer, premium and term, coverage, notes.
+  2. **Agents:** up to 3 vendors with an email. Genie writes each request through the AI gateway (`agent.draft` with `missionId`), with a plain template if AI isn't available. The user edits it and it opens in **their own Mail** (`mailto:`); GenieSphere never emails a third party. Sent with no quote after 3 days → follow-up draft.
+  3. **Compare:** quotes per year, so 6- and 12-month terms line up; lowest marked, saving against the current premium.
+  4. **Decide:** switch or keep. `gs_mission_close` moves the renewal items on by the chosen term, so next year's mission starts by itself.
+- **Never-store:** license, VIN and policy numbers stay out. The page refuses them, the table refuses any 9+ digit run, and the gateway strips long numbers before the prompt. The request says the agent gets those on a call.
+- **Not built:** sending email, reading the inbox for replies, binding or cancelling a policy, any advice on which policy to choose (CLAUDE.md: no concierge, no advice).
+
+**Reason:** The owner picked option 1 and approved drafts sent from their own Mail. A mission is the step from "remind me" to "do the legwork with me" while every outbound message and the final choice stay with the person.

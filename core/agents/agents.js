@@ -14,6 +14,9 @@
  *   await GenieSphere.agents.snooze(s)               // back in 2 days (0027)
  *   GenieSphere.agents.benefitsLink(s)               finance.credit_expiring: the card in Benefits
  *
+ * Insurance Genie (0029, ADR-043) suggests a car insurance renewal mission;
+ * approving insurance.start_mission returns { text, href } to the mission page.
+ *
  * Finance Genie suggestions (0027, ADR-041) are private: only their person
  * (for_user_id) sees them, whatever their role. The others are for owners and
  * adults. RLS decides; this file only asks for what is visible and not snoozed.
@@ -33,7 +36,8 @@
   var AGENTS = {
     upkeep: { name: 'Upkeep Genie', icon: 'wrench' },
     chores: { name: 'Chores Genie', icon: 'list' },
-    finance: { name: 'Finance Genie', icon: 'card' }
+    finance: { name: 'Finance Genie', icon: 'card' },
+    insurance: { name: 'Insurance Genie', icon: 'shield' }
   };
 
   async function decide(s, decision) {
@@ -76,6 +80,11 @@
       } else if (s.kind === 'chores.routine') {
         await GS().tasks.saveRoutine(householdId, { title: p.title, kind: p.kind, weekdays: p.weekdays || [], monthDay: p.monthDay, assignedTo: p.userId || null });
         text = 'Routine added: ' + lowerFirst(p.label || 'on a schedule') + '.';
+      } else if (s.kind === 'insurance.start_mission') {
+        // gs_mission_start approves the suggestion itself (0029).
+        var id = check(await db().rpc('gs_mission_start', { p_suggestion: s.id }));
+        if (!id) throw new Error('Couldn’t start the mission. Try again.');
+        return { text: 'Mission started.', href: '/core/agents/mission.html?id=' + id };
       } else {
         throw new Error('Open the message for this one instead.');
       }
