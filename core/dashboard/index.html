@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Dashboard · GenieSphere</title>
   <link rel="icon" type="image/png" href="/shared/assets/logo/geniesphere_logo.png" />
-  <link rel="stylesheet" href="/shared/css/app.css?v=20261202a" />
+  <link rel="stylesheet" href="/shared/css/app.css?v=20261203a" />
 </head>
 <body data-gs-shell="dashboard">
   <main class="gs-shell">
@@ -130,14 +130,14 @@
   </main>
 
   <script src="/shared/vendor/supabase.min.js"></script>
-  <script src="/shared/js/app-config.js?v=20261202a"></script>
-  <script src="/shared/js/gs-client.js?v=20261202a"></script>
-  <script src="/shared/js/gs-auth.js?v=20261202a"></script>
-  <script src="/shared/components/gs-shell.js?v=20261202a"></script>
-  <script src="/core/household/household.js?v=20261202a"></script>
-  <script src="/core/tasks/tasks.js?v=20261202a"></script>
-  <script src="/core/ai/ai-gateway.js?v=20261202a"></script>
-  <script src="/core/agents/agents.js?v=20261202a"></script>
+  <script src="/shared/js/app-config.js?v=20261203a"></script>
+  <script src="/shared/js/gs-client.js?v=20261203a"></script>
+  <script src="/shared/js/gs-auth.js?v=20261203a"></script>
+  <script src="/shared/components/gs-shell.js?v=20261203a"></script>
+  <script src="/core/household/household.js?v=20261203a"></script>
+  <script src="/core/tasks/tasks.js?v=20261203a"></script>
+  <script src="/core/ai/ai-gateway.js?v=20261203a"></script>
+  <script src="/core/agents/agents.js?v=20261203a"></script>
   <script>
     (function () {
       var GS = window.GenieSphere;
@@ -569,8 +569,10 @@
       var inboxBusy = false;
       async function loadInbox(ctx, rerun) {
         var box = document.getElementById('inbox');
-        if (!(ctx.role === 'owner' || ctx.role === 'adult')) { box.hidden = true; return; }
-        if (rerun) { try { await GS.agents.run(ctx.householdId); } catch (e) { /* the morning run still happens */ } }
+        // Household-wide suggestions are for owners and adults; anyone may have
+        // their own private Finance Genie ones (RLS shows each person theirs).
+        var adult = ctx.role === 'owner' || ctx.role === 'adult';
+        if (rerun && adult) { try { await GS.agents.run(ctx.householdId); } catch (e) { /* the morning run still happens */ } }
         var rows = await GS.agents.pending(ctx.householdId);
         var list = document.getElementById('inbox-list');
         list.textContent = '';
@@ -618,6 +620,26 @@
           return b;
         }
 
+        if (s.kind === 'finance.credit_expiring') {
+          text.insertBefore(el('p', 'gs-inbox-private', 'Only you see this'), actions);
+          var used = button('I used it', true);
+          var later = button('Remind me in 2 days', false);
+          var skip = button('Dismiss', false);
+          used.addEventListener('click', async function () {
+            setBusy(true);
+            try { await GS.agents.sent(s); done('✓ Opening Benefits to log it…'); window.location.href = GS.agents.benefitsLink(s); }
+            catch (err) { fail(err); }
+          });
+          later.addEventListener('click', async function () {
+            setBusy(true);
+            try { await GS.agents.snooze(s); done('Snoozed. It comes back in 2 days.'); } catch (err) { fail(err); }
+          });
+          skip.addEventListener('click', async function () {
+            setBusy(true);
+            try { await GS.agents.dismiss(s); done('Dismissed. Not using it this time.'); } catch (err) { fail(err); }
+          });
+          return li;
+        }
         var main = button(s.kind === 'upkeep.book_vendor' ? 'Write the message' : 'Approve', true);
         var no = button('Dismiss', false);
         main.addEventListener('click', async function () {

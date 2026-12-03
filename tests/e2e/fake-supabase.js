@@ -206,6 +206,20 @@
   Query.prototype.gte = function (c, v) { this.filters.push(function (r) { return r[c] >= v; }); return this; };
   Query.prototype.is = function (c, v) { this.filters.push(function (r) { return (r[c] === undefined ? null : r[c]) === v; }); return this; };
   Query.prototype.not = function (c, op, v) { var vals = v.replace(/[()]/g, '').split(','); this.filters.push(function (r) { return vals.indexOf(r[c]) === -1; }); return this; };
+  // PostgREST or(): "col.is.null,col.eq.v,col.lte.v" (the forms the app uses).
+  Query.prototype.or = function (expr) {
+    var parts = String(expr).split(',').map(function (p) { var m = /^([\w]+)\.(is|eq|lt|lte|gt|gte)\.(.*)$/.exec(p); return m && [m[1], m[2], m[3]]; });
+    this.filters.push(function (r) {
+      return parts.some(function (p) {
+        if (!p) return false;
+        var v = r[p[0]] === undefined ? null : r[p[0]];
+        if (p[1] === 'is') return p[2] === 'null' ? v === null : String(v) === p[2];
+        if (v === null) return false;
+        return p[1] === 'eq' ? String(v) === p[2] : p[1] === 'lt' ? v < p[2] : p[1] === 'lte' ? v <= p[2] : p[1] === 'gt' ? v > p[2] : v >= p[2];
+      });
+    });
+    return this;
+  };
   Query.prototype.order = function (c, o) { this.orders.push([c, !o || o.ascending !== false]); return this; };
   Query.prototype.limit = function (n) { this.lim = n; return this; };
   Query.prototype.maybeSingle = function () { this._one = 'maybe'; return this; };
@@ -239,7 +253,7 @@
       // Activity (0021): owners and adults only.
       if (self.t === 'household_activity') return adults.indexOf(r.household_id) !== -1;
       // Suggestions (0025): owners and adults only.
-      if (self.t === 'household_suggestions') return adults.indexOf(r.household_id) !== -1;
+      if (self.t === 'household_suggestions') return r.for_user_id ? r.for_user_id === uid : adults.indexOf(r.household_id) !== -1;
       // Benefits: catalog readable by everyone signed in; the rest owner-only (ADR-027).
       if (self.t === 'benefits_card_catalog' || self.t === 'benefits_catalog_versions') return true;
       if (self.t.indexOf('benefits_') === 0) return r.owner_user_id === uid;
@@ -452,8 +466,9 @@
           if (name === 'gs_agents_run_mine') { if (!adult(args.p_household)) return denied; db.agentRuns = (db.agentRuns || 0) + 1; save(db); return { data: 0, error: null }; }
           if (name === 'gs_suggestion_decide') {
             var sg = db.household_suggestions.find(function (x) { return x.id === args.p_id; });
-            if (!sg || !adult(sg.household_id)) return denied;
+            if (!sg || !(sg.for_user_id ? sg.for_user_id === uid : adult(sg.household_id))) return denied;
             if (sg.status !== 'pending') return { data: false, error: null };
+            if (args.p_decision === 'snoozed') { sg.snoozed_until = new Date(Date.now() + 2 * 864e5).toISOString(); save(db); return { data: true, error: null }; }
             sg.status = args.p_decision; sg.decided_by = uid; sg.decided_at = new Date().toISOString(); save(db);
             return { data: true, error: null };
           }

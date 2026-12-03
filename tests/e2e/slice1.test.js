@@ -1064,6 +1064,44 @@ const OUT = process.env.E2E_OUT || require('os').tmpdir();
     d.household_suggestions = d.household_suggestions.filter(x => x.id !== 'sg6'); window.__fakeDb.save(d); });
   step('Approvals inbox: suggestions change nothing until approved; assign, routine, vendor message (template, AI, edited), dismiss; adults only; fits a phone');
 
+  // Finance Genie (0027, ADR-041): private card-credit suggestions.
+  await page.evaluate(() => {
+    const d = window.__fakeDb.load();
+    let card = (d.benefits_user_cards || []).find(c => c.owner_user_id === 'u1' && !c.archived_at);
+    if (!card) { card = { id: 'card-fin', owner_user_id: 'u1', household_id: 'h1', product_id: 'p-amex', nickname: 'Platinum', usage: 'personal', archived_at: null, created_at: '2026-11-01T00:00:00Z' }; d.benefits_user_cards.push(card); }
+    const base = { status: 'pending', created_at: '2026-11-11T13:00:00Z', household_id: 'h1', agent: 'finance', kind: 'finance.credit_expiring' };
+    d.household_suggestions.push(
+      Object.assign({ id: 'fin1', for_user_id: 'u1', title: 'Use $15.00 of Uber Cash on Platinum', detail: 'Ends in 3 days (last day Nov 30).',
+        payload: { cardId: card ? card.id : null, benefitKey: 'uber_cash', lastDay: '2026-11-30', remainingCents: 1500 } }, base),
+      Object.assign({ id: 'fin2', for_user_id: 'u1', title: 'Use $100.00 of Resy credit on Platinum', detail: 'Ends in 6 days.',
+        payload: { cardId: card ? card.id : null, benefitKey: 'resy', lastDay: '2026-12-31', remainingCents: 10000 } }, base),
+      Object.assign({ id: 'fin3', for_user_id: 'u-someone-else', title: 'Someone else\u2019s credit', detail: '', payload: {} }, base));
+    window.__fakeDb.save(d);
+    window.__finCard = card ? card.id : null;
+  });
+  const finCard = await page.evaluate(() => { const d = window.__fakeDb.load(); const c = (d.benefits_user_cards || []).find(x => x.owner_user_id === 'u1' && !x.archived_at); return c ? c.id : null; });
+  await page.goto(BASE + '/core/dashboard/index.html');
+  await page.waitForSelector('#inbox:not([hidden]) .gs-inbox-item');
+  const finTitles = await page.$$eval('#inbox-list .gs-item-title', els => els.map(e => e.textContent));
+  assert.ok(finTitles.includes('Use $15.00 of Uber Cash on Platinum') && !finTitles.some(t => /Someone else/.test(t)), 'my credits, not anyone else\u2019s');
+  const fin = (id) => '#inbox-list > li:has(.gs-item-title:text-is("' + id + '"))';
+  assert.ok(await page.isVisible(fin('Use $15.00 of Uber Cash on Platinum') + ' .gs-inbox-private'), 'marked private');
+  assert.strictEqual(await page.textContent(fin('Use $15.00 of Uber Cash on Platinum') + ' .gs-inbox-agent'), 'Finance Genie');
+  await page.click(fin('Use $100.00 of Resy credit on Platinum') + ' button:has-text("Remind me in 2 days")');
+  await page.waitForFunction(() => /comes back in 2 days/.test(document.querySelector('#inbox-list').textContent));
+  const snoozed = await page.evaluate(() => window.__fakeDb.load().household_suggestions.find(x => x.id === 'fin2'));
+  assert.ok(snoozed.status === 'pending' && snoozed.snoozed_until, 'snoozed, still open');
+  await page.reload();
+  await page.waitForSelector('#inbox:not([hidden]) .gs-inbox-item');
+  assert.strictEqual(await page.$(fin('Use $100.00 of Resy credit on Platinum')), null, 'a snoozed credit stays out of the inbox for 2 days');
+  await page.click(fin('Use $15.00 of Uber Cash on Platinum') + ' button:has-text("I used it")');
+  await page.waitForURL(/\/modules\/benefits\/index\.html/);
+  assert.ok(finCard && page.url().endsWith('#card-' + finCard), 'opens that card in Benefits');
+  await page.waitForSelector('#card-' + finCard);
+  assert.strictEqual(await page.evaluate(() => window.__fakeDb.load().household_suggestions.find(x => x.id === 'fin1').status), 'approved');
+  await page.evaluate(() => { const d = window.__fakeDb.load(); d.household_suggestions = d.household_suggestions.filter(x => x.agent !== 'finance'); window.__fakeDb.save(d); });
+  step('Finance Genie: private credit suggestions; snooze hides for 2 days; I used it opens the card in Benefits');
+
   // 9. Sign out from the shell
   await page.click('.gs-account-btn');
   await page.click('#gs-account-menu button:has-text("Sign out")');

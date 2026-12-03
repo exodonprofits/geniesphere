@@ -225,14 +225,18 @@ async function benefitsDue(admin: Admin, mine: any[], versions: any[], today: st
     .filter((r: { type: string }) => r.type === "expiring" || r.type === "renewal");
 }
 
-// Benefits reminders as private notifications (ADR-027 addendum). Each owner's
-// cards are read with the service role, but every row written carries that
-// owner's user_id, and notification RLS shows a row only to its user_id.
-// Only "expiring" and "renewal" reminders become notifications; "set up"
-// prompts stay on the Benefits page. The ref makes each reminder one row
-// forever, so repeated runs add nothing.
+// Benefits reminders (ADR-027 addendum, ADR-041). Each owner's cards are read
+// with the service role, but every row written carries that owner's user_id,
+// and RLS shows it only to them.
+//   * a credit about to expire becomes a private Finance Genie suggestion in
+//     the owner's Approvals inbox (household_suggestions.for_user_id): "I used
+//     it", "Remind me in 2 days" or "Dismiss". Once it's no longer due (used up,
+//     or the reminder turned off), its pending suggestion closes as resolved;
+//   * a renewal stays a private bell notification.
+// "Set up" prompts stay on the Benefits page. Dedupe keys and refs make each
+// reminder one row forever, so repeated runs add nothing.
 async function benefitReminders(admin: Admin, today: string) {
-  const counts = { owners: 0, added: 0, failed: 0 };
+  const counts = { owners: 0, added: 0, suggested: 0, resolved: 0, failed: 0 };
   const { data: cards, error } = await admin.from("benefits_user_cards")
     .select(CARD_COLS).is("archived_at", null).limit(2000);
   if (error) throw new Error(error.message);
@@ -243,6 +247,19 @@ async function benefitReminders(admin: Admin, today: string) {
     try {
       const mine = cards.filter((c) => c.owner_user_id === owner);
       const due = await benefitsDue(admin, mine, versions || [], today);
+      const creditKey = (r: { card: string; key: string; due: string }) => {
+        const card = mine.find((c) => c.nickname === r.card);
+        return `credit:${card ? card.id : r.card}:${r.key}:${r.due}`;
+      };
+      // Close this owner's open credit suggestions that are no longer due.
+      const stillDue = new Set(due.filter((r: { type: string }) => r.type === "expiring").map(creditKey));
+      const { data: open } = await admin.from("household_suggestions").select("id, dedupe_key")
+        .eq("for_user_id", owner).eq("kind", "finance.credit_expiring").eq("status", "pending");
+      const gone = (open || []).filter((x) => !stillDue.has(x.dedupe_key)).map((x) => x.id);
+      if (gone.length) {
+        await admin.from("household_suggestions").update({ status: "resolved", decided_at: new Date().toISOString() }).in("id", gone);
+        counts.resolved += gone.length;
+      }
       if (!due.length) continue;
       counts.owners++;
       // A household is required on a notification; the owner's own membership.
@@ -252,6 +269,19 @@ async function benefitReminders(admin: Admin, today: string) {
         const household = (card && card.household_id) || (m && m.household_id);
         if (!household) continue;
         const when = new Date(r.due + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+        if (r.type === "expiring") {
+          // Finance Genie (ADR-041): a private suggestion instead of a bell notification.
+          const { error: se } = await admin.from("household_suggestions").upsert({
+            household_id: household, for_user_id: owner, agent: "finance", kind: "finance.credit_expiring",
+            dedupe_key: creditKey(r),
+            title: `Use ${BR.formatMoney(r.remaining)} of ${r.title} on ${r.card}`.slice(0, 200),
+            detail: `${r.daysLeft === 0 ? "Ends today" : r.daysLeft === 1 ? "Ends tomorrow" : "Ends in " + r.daysLeft + " days"} (last day ${when}).`,
+            payload: { cardId: card ? card.id : null, benefitKey: r.key, lastDay: r.due, remainingCents: r.remaining },
+          }, { onConflict: "household_id,dedupe_key", ignoreDuplicates: true });
+          if (se) { counts.failed++; console.error("[gs-notify] finance suggestion:", se.message.slice(0, 200)); }
+          else counts.suggested++;
+          continue;
+        }
         const note = r.type === "expiring"
           ? { title: `${r.title} ends ${r.daysLeft === 0 ? "today" : r.daysLeft === 1 ? "tomorrow" : "in " + r.daysLeft + " days"}`,
               body: `${BR.formatMoney(r.remaining)} left on ${r.card}. Last day ${when}.`,
@@ -312,10 +342,12 @@ async function briefingFor(admin: Admin, m: Member, members: Member[], today: st
   const suggestions = { total: 0, fresh: 0 };
   if (m.role === "owner" || m.role === "adult") {
     const since = new Date(Date.now() - 20 * 3600e3).toISOString();
-    const [all, fresh] = await Promise.all([
-      admin.from("household_suggestions").select("id", { count: "exact", head: true }).eq("household_id", m.household_id).eq("status", "pending"),
-      admin.from("household_suggestions").select("id", { count: "exact", head: true }).eq("household_id", m.household_id).eq("status", "pending").gte("created_at", since),
-    ]);
+    const nowIso = new Date().toISOString();
+    // Household-wide ones and this person's own private ones (0027), not snoozed.
+    const mine = () => admin.from("household_suggestions").select("id", { count: "exact", head: true })
+      .eq("household_id", m.household_id).eq("status", "pending")
+      .or(`for_user_id.is.null,for_user_id.eq.${m.user_id}`).or(`snoozed_until.is.null,snoozed_until.lt.${nowIso}`);
+    const [all, fresh] = await Promise.all([mine(), mine().gte("created_at", since)]);
     suggestions.total = all.count || 0;
     suggestions.fresh = fresh.count || 0;
   }
@@ -390,7 +422,7 @@ Deno.serve(async (req) => {
       try { benefits = await benefitReminders(admin, now.day); }
       catch (e) { console.error("[gs-notify] benefits:", String(e).slice(0, 300)); }
     }
-    if (pending.sent || pending.failed || pending.skipped || digests || (benefits && (benefits.added || benefits.failed)) ||
+    if (pending.sent || pending.failed || pending.skipped || digests || (benefits && (benefits.added || benefits.suggested || benefits.resolved || benefits.failed)) ||
         (briefings && (briefings.members || briefings.failed))) {
       console.log("[gs-notify] cron", JSON.stringify({ pending, digests, benefits, briefings }));
     }
